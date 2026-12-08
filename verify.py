@@ -496,7 +496,7 @@ preview_modules "$@"
 
 
 if __name__ == "__main__":
-    deb = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "dist/integraops-setup_1.7.0_all.deb"
+    deb = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "dist/integraops-setup_1.7.2_all.deb"
     bash = sys.argv[2] if len(sys.argv) > 2 else "bash"
     verify_package(deb)
     verify_scripts(bash)

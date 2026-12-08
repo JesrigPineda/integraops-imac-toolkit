@@ -13,7 +13,8 @@ from tempfile import NamedTemporaryFile
 
 
 PANEL = "xfce4-panel"
-LEVELS = (("mínimo", 28, 20), ("ligero", 36, 22), ("completo", 40, 22))
+LEVELS = (("mínimo", 28, 16), ("ligero", 36, 22), ("completo", 40, 24))
+ICON_SIZES = (16, 22, 24, 32)
 # Reorder only known applets. Leave every other plugin in its original slot.
 APPLET_ORDER = {
     "whiskermenu": 0, "applicationsmenu": 0, "launcher": 1, "tasklist": 2,
@@ -43,7 +44,7 @@ def snapshot(channel, key):
     return query(channel, key) if key in keys else None
 
 
-def installed_themes():
+def installed_theme_paths():
     data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
     roots = [data / "themes", Path.home() / ".themes"]
     roots.extend(Path(path) / "themes" for path in
@@ -54,8 +55,13 @@ def installed_themes():
         if root.is_dir():
             for theme in root.iterdir():
                 if (theme / "gtk-3.0/gtk.css").is_file():
-                    themes.setdefault(theme.name, (theme / "xfwm4/themerc").is_file())
+                    themes.setdefault(theme.name, theme)
     return themes
+
+
+def installed_themes():
+    return {name: (path / "xfwm4/themerc").is_file()
+            for name, path in installed_theme_paths().items()}
 
 
 def evaluate():
@@ -99,7 +105,7 @@ def check_resources(capabilities, profile, blockers, warnings, notes):
     if memory is None:
         raise ValueError("No se pudo leer la memoria del sistema.")
     ram_mb = int(memory[1]) // 1024
-    capabilities.update(ram_mb=ram_mb, panel_version=version[0])
+    capabilities.update(ram_mb=ram_mb, panel_version=version[0], native_tray=panel_version >= (4, 16))
     if panel_version < (4, 12):
         blockers.append("Se requiere XFCE Panel 4.12 o posterior.")
     if ram_mb < 1024:
@@ -176,6 +182,9 @@ def save_backup(path, entries):
 def write_property(channel, key, kind, value):
     options = ("xfconf-query", "-c", channel, "-p", key)
     previous = snapshot(channel, key)
+    # Previous backups stored the modern system tray's size as unsigned.
+    if channel == PANEL and re.fullmatch(r"/plugins/plugin-\d+/icon-size", key) and kind == "uint":
+        kind = "int"
     if value is None:
         if previous is not None:
             command(*options, "-r")
@@ -184,7 +193,7 @@ def write_property(channel, key, kind, value):
         create = ("-n",) if previous is None else ()
         command(*options, "-a", *create, *args)
     else:
-        if previous is None:
+        if previous is None or kind == "int":
             command(*options, "-n", "-t", kind, "-s", value)
         else:
             command(*options, "-s", value)
@@ -195,14 +204,22 @@ def read_property(channel, key, kind):
     return array(value) if kind == "array" and value is not None else value
 
 
-def desktop_changes(report, panel, theme, reorder, left_buttons, icon_theme=""):
+def available_icon_sizes(profile):
+    return tuple(size for size in ICON_SIZES if size <= profile["size"] - 6)
+
+
+def desktop_changes(report, panel, theme, reorder, left_buttons, icon_theme="", icon_size=None):
     profile = report["profile"]
     if panel not in report["capabilities"]["panels"]:
         raise ValueError("El panel seleccionado ya no está disponible.")
+    if icon_size is None:
+        icon_size = profile["icon_size"]
+    elif icon_size not in available_icon_sizes(profile):
+        raise ValueError("El tamaño de iconos seleccionado no cabe en el panel.")
     prefix = f"/panels/panel-{panel}"
     changes = [
         (PANEL, f"{prefix}/size", "uint", str(profile["size"])),
-        (PANEL, f"{prefix}/icon-size", "uint", str(profile["icon_size"])),
+        (PANEL, f"{prefix}/icon-size", "uint", str(icon_size)),
         ("xfwm4", "/general/use_compositing", "bool", str(profile["compositing"]).lower()),
     ]
     plugin_ids = snapshot(PANEL, f"{prefix}/plugin-ids")
@@ -210,7 +227,13 @@ def desktop_changes(report, panel, theme, reorder, left_buttons, icon_theme=""):
     plugins = {number: snapshot(PANEL, f"/plugins/plugin-{number}") for number in ids}
     for number, name in plugins.items():
         if name == "systray":
-            changes.append((PANEL, f"/plugins/plugin-{number}/icon-size", "uint", str(profile["icon_size"])))
+            plugin = f"/plugins/plugin-{number}"
+            if report["capabilities"].get("native_tray", True):
+                changes.append((PANEL, f"{plugin}/icon-size", "int", str(icon_size)))
+                if icon_theme:
+                    changes.append((PANEL, f"{plugin}/symbolic-icons", "bool", "true"))
+            else:
+                changes.append((PANEL, f"{plugin}/size-max", "uint", str(icon_size)))
     if reorder and ids:
         known = iter(sorted((number for number in ids if plugins[number] in APPLET_ORDER),
                             key=lambda number: APPLET_ORDER[plugins[number]]))
@@ -233,19 +256,23 @@ def desktop_changes(report, panel, theme, reorder, left_buttons, icon_theme=""):
     return changes
 
 
-def apply(report, panel, theme="", reorder=False, left_buttons=False, *, icon_theme=""):
+def apply(report, panel, theme="", reorder=False, left_buttons=False, *, icon_theme="", icon_size=None):
     if os.geteuid() == 0 or report["verdict"] not in {"GO", "GO_DEGRADED"}:
         raise ValueError("La evaluación de XFCE bloqueó los cambios.")
     with locked_backup() as path:
         previous = json.loads(path.read_text()) if path.is_file() else []
         originals = {(item[0], item[1]): item for item in previous}
         transaction, updates = [], []
-        for channel, key, kind, value in desktop_changes(report, panel, theme, reorder, left_buttons, icon_theme):
+        changes = desktop_changes(report, panel, theme, reorder, left_buttons, icon_theme, icon_size)
+        for channel, key, kind, value in changes:
             before = read_property(channel, key, kind)
             if before != value:
                 updates.append((channel, key, kind, value))
                 transaction.append((channel, key, kind, before))
                 originals.setdefault((channel, key), transaction[-1])
+            elif kind == "int":
+                # Correct legacy unsigned tray sizes even when the number already matches.
+                updates.append((channel, key, kind, value))
         save_backup(path, list(originals.values()))
         try:
             for item in updates:

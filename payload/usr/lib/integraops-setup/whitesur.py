@@ -4,6 +4,7 @@ from hashlib import sha256
 from io import BytesIO
 import os
 from pathlib import Path, PurePosixPath
+import re
 from shutil import copyfileobj
 import tarfile
 from tempfile import TemporaryDirectory
@@ -18,9 +19,31 @@ VARIANTS = {
 }
 MAX_DOWNLOAD = 1024 * 1024
 ICON_NAME = "WhiteSur"
+LIGHT_ICON_NAME = "WhiteSur-light-IntegraOps"
+STATUS_SIZES = (16, 22, 24, 32)
 ICON_REVISION = "73d8040da51a9ed74e47c7366e7e9ff437601a5c"
 ICON_SOURCE = f"https://codeload.github.com/vinceliuice/WhiteSur-icon-theme/tar.gz/{ICON_REVISION}"
 ICON_DIGEST = "96661649071d8a9664b40d42abea75286175234473106156e9a4b25f54e6cb0c"
+BUTTON_CONTRAST = """
+button.suggested-action:not(:disabled),
+button.destructive-action:not(:disabled) {
+  color: #ffffff;
+  background-image: none;
+}
+button.suggested-action:not(:disabled) { background-color: #175ba5; }
+button.suggested-action:hover:not(:disabled) { background-color: #14508f; }
+button.suggested-action:active:not(:disabled),
+button.suggested-action:checked:not(:disabled) { background-color: #123f73; }
+button.destructive-action:not(:disabled) { background-color: #a62838; }
+button.destructive-action:hover:not(:disabled) { background-color: #942131; }
+button.destructive-action:active:not(:disabled),
+button.destructive-action:checked:not(:disabled) { background-color: #781b28; }
+"""
+DARK_BUTTON_TEXT = """
+button:not(:disabled):not(.suggested-action):not(.destructive-action):not(:hover):not(:active):not(:checked) {
+  color: #f8f8f8;
+}
+"""
 
 
 def download_verified(url, digest, limit):
@@ -79,6 +102,46 @@ def ready(directory):
     return ((directory / "gtk-3.0/gtk.css").is_file() and (directory / "xfwm4/themerc").is_file())
 
 
+def contrast_theme_name(theme):
+    return f"{theme}-IntegraOps"
+
+
+def prepare_contrast_theme(theme, source):
+    if os.geteuid() == 0:
+        raise ValueError("Prepara el tema WhiteSur con el usuario del escritorio.")
+    name = contrast_theme_name(theme)
+    themes = Path.home() / ".themes"
+    target = themes / name
+    if (target / "gtk-3.0/gtk.css").is_file():
+        return name
+    if target.exists() or target.is_symlink():
+        raise ValueError(f"Ya existe una carpeta de tema incompleta en {target}.")
+
+    themes.mkdir(exist_ok=True)
+    source = source.resolve()
+    rules = BUTTON_CONTRAST
+    if theme == "WhiteSur-Dark-solid":
+        rules += DARK_BUTTON_TEXT
+    with TemporaryDirectory(prefix=".integraops-", dir=themes) as directory:
+        stage = Path(directory) / name
+        gtk = stage / "gtk-3.0"
+        gtk.mkdir(parents=True)
+        for item in (source / "gtk-3.0").iterdir():
+            if item.name in {"gtk.css", "gtk-dark.css"}:
+                (gtk / item.name).write_text(f'@import url("{item.as_uri()}");\n{rules}', encoding="utf-8")
+            else:
+                (gtk / item.name).symlink_to(item, target_is_directory=item.is_dir())
+        for family in ("gtk-2.0", "gtk-4.0", "xfwm4"):
+            if (source / family).is_dir():
+                (stage / family).symlink_to(source / family, target_is_directory=True)
+        try:
+            stage.rename(target)
+        except OSError:
+            if not (target / "gtk-3.0/gtk.css").is_file():
+                raise
+    return name
+
+
 def unpack_icons(data, directory):
     aliases = {}
     root = f"WhiteSur-icon-theme-{ICON_REVISION}"
@@ -122,12 +185,17 @@ def unpack_icons(data, directory):
             (directory / f"{group.name}@2x").symlink_to(group.name, target_is_directory=True)
 
 
-def icon_theme_installed():
+def icon_theme_directory():
     data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
     data_dirs = (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
     directories = [Path.home() / ".icons", data_home / "icons"]
     directories.extend(Path(path) / "icons" for path in data_dirs if Path(path).is_absolute())
-    return any((directory / ICON_NAME / "index.theme").is_file() for directory in directories)
+    return next((directory / ICON_NAME for directory in directories
+                 if (directory / ICON_NAME / "index.theme").is_file()), None)
+
+
+def icon_theme_installed():
+    return icon_theme_directory() is not None
 
 
 def install_icons():
@@ -152,3 +220,54 @@ def install_icons():
         except OSError:
             if not icon_theme_installed():
                 raise
+
+
+def matching_icons(theme):
+    install_icons()
+    if theme != "WhiteSur-Light-solid":
+        return ICON_NAME
+
+    source = icon_theme_directory().resolve()
+    icons = Path.home() / ".icons"
+    target = icons / LIGHT_ICON_NAME
+    if (target / "index.theme").is_file():
+        return LIGHT_ICON_NAME
+    if target.exists() or target.is_symlink():
+        raise ValueError(f"Ya existe una carpeta de iconos incompleta en {target}.")
+
+    icons.mkdir(exist_ok=True)
+    with TemporaryDirectory(prefix=".integraops-", dir=icons) as directory:
+        stage = Path(directory) / LIGHT_ICON_NAME
+        stage.mkdir()
+        write_light_icons(source, stage)
+        try:
+            stage.rename(target)
+        except OSError:
+            if not (target / "index.theme").is_file():
+                raise
+    return LIGHT_ICON_NAME
+
+
+def write_light_icons(source, stage):
+    normal = ",".join(f"status/{size}" for size in STATUS_SIZES)
+    scaled = ",".join(f"status@2x/{size}" for size in STATUS_SIZES)
+    index = ["[Icon Theme]", "Name=WhiteSur claro (IntegraOps)", "Inherits=WhiteSur",
+             f"Directories={normal}", f"ScaledDirectories={scaled}"]
+    neutral = re.compile(rb"#f2f2f2\b", re.IGNORECASE)
+    for size in STATUS_SIZES:
+        status = stage / "status" / str(size)
+        status.mkdir(parents=True)
+        for icon in (source / "status" / str(size)).glob("*.svg"):
+            if not icon.is_file() or not icon.resolve().is_relative_to(source):
+                continue
+            adjusted, replacements = neutral.subn(b"#363636", icon.read_bytes())
+            if replacements:
+                (status / icon.name).write_bytes(adjusted)
+        for folder, scale in (("status", 1), ("status@2x", 2)):
+            index.extend(("", f"[{folder}/{size}]", "Context=Status", "Type=Fixed",
+                          f"Size={size}", f"Scale={scale}"))
+    (stage / "status@2x").symlink_to("status", target_is_directory=True)
+    for name in ("COPYING", "AUTHORS"):
+        if (source / name).is_file():
+            (stage / name).write_bytes((source / name).read_bytes())
+    (stage / "index.theme").write_text("\n".join(index) + "\n", encoding="utf-8")

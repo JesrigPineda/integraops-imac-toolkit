@@ -41,6 +41,9 @@ class DesktopProfileDialog(tk.Toplevel):
         self.theme = ttk.Combobox(pane, state="disabled", width=26)
         self.theme.grid(row=2, column=1, sticky="ew", pady=6)
         self.theme.bind("<<ComboboxSelected>>", self.select_theme)
+        ttk.Label(pane, text="Tamaño de iconos").grid(row=3, column=0, sticky="w", padx=(0, 12))
+        self.icon_size = ttk.Combobox(pane, state="disabled", width=26)
+        self.icon_size.grid(row=3, column=1, sticky="ew", pady=(0, 6))
         self.reorder = tk.BooleanVar(self, False)
         self.left_buttons = tk.BooleanVar(self, False)
         self.matching_icons = tk.BooleanVar(self, False)
@@ -48,14 +51,14 @@ class DesktopProfileDialog(tk.Toplevel):
             ttk.Checkbutton(pane, text="Ordenar los applets existentes", variable=self.reorder),
             ttk.Checkbutton(pane, text="Botones de ventana a la izquierda", variable=self.left_buttons),
         ]
-        for row, option in enumerate(self.options, 3):
+        for row, option in enumerate(self.options, 4):
             option.grid(row=row, columnspan=2, sticky="w")
         self.icons_option = ttk.Checkbutton(pane, text="Iconos WhiteSur", variable=self.matching_icons,
                                            command=self.update_apply_label)
-        self.icons_option.grid(row=5, columnspan=2, sticky="w")
+        self.icons_option.grid(row=6, columnspan=2, sticky="w")
 
         actions = ttk.Frame(pane)
-        actions.grid(row=6, columnspan=2, sticky="ew", pady=(14, 0))
+        actions.grid(row=7, columnspan=2, sticky="ew", pady=(14, 0))
         self.refresh_button = ttk.Button(actions, text="Volver a evaluar", command=self.refresh)
         self.refresh_button.pack(side="left")
         self.restore_button = ttk.Button(actions, text="Restaurar ajustes", command=self.restore)
@@ -70,6 +73,7 @@ class DesktopProfileDialog(tk.Toplevel):
                    and self.report["verdict"] in {"GO", "GO_DEGRADED"})
         self.panel.configure(state="readonly" if allowed else "disabled")
         self.theme.configure(state="readonly" if allowed else "disabled")
+        self.icon_size.configure(state="readonly" if allowed else "disabled")
         for control in (*self.options, self.apply_button):
             control.state(["!disabled" if allowed else "disabled"])
         self.icons_option.state(["!disabled" if allowed and self.uses_whitesur() else "disabled"])
@@ -90,21 +94,21 @@ class DesktopProfileDialog(tk.Toplevel):
                 message = getattr(error, "stderr", "") or str(error)
                 result.put((None, message.strip()))
 
-        def poll():
-            try:
-                value, error = result.get_nowait()
-            except Empty:
-                self.after(60, poll)
-                return
-            self.working = False
-            if error:
-                self.details.set(error)
-            else:
-                completed(value)
-            self.update_controls()
-
         Thread(target=work, daemon=True).start()
-        self.after(60, poll)
+        self.after(60, self.poll, result, completed)
+
+    def poll(self, result, completed):
+        try:
+            value, error = result.get_nowait()
+        except Empty:
+            self.after(60, self.poll, result, completed)
+            return
+        self.working = False
+        if error:
+            self.details.set(error)
+        else:
+            completed(value)
+        self.update_controls()
 
     def refresh(self):
         self.report = None
@@ -119,15 +123,22 @@ class DesktopProfileDialog(tk.Toplevel):
         if capabilities.get("panels"):
             self.panel.current(0)
         self.show_themes(capabilities.get("themes", []))
+        self.icon_size.set("")
+        self.icon_size.configure(values=())
         lines = []
         if profile:
+            sizes = xfce_profile.available_icon_sizes(profile)
+            self.icon_size.configure(values=(f"Recomendado ({profile['icon_size']} px)",
+                                             *(f"{size} px" for size in sizes)))
+            self.icon_size.current(0)
             compositor = "activo" if profile["compositing"] else "desactivado"
             lines.append(f"Perfil {profile['tier']} · panel de {profile['size']} px · compositor {compositor}")
         lines.extend((*report["blockers"], *report["warnings"], *report["notes"]))
         self.details.set("\n".join(lines))
 
     def show_themes(self, installed, selected=""):
-        values = [self.keep_theme, *installed]
+        derived = {whitesur.contrast_theme_name(theme) for theme in WHITESUR_OPTIONS}
+        values = [self.keep_theme, *(name for name in installed if name not in derived)]
         self.theme_downloads = {}
         for theme, label in WHITESUR_OPTIONS.items():
             if theme not in installed:
@@ -168,15 +179,21 @@ class DesktopProfileDialog(tk.Toplevel):
             return
         theme = download or (self.theme.get() if self.theme.current() > 0 else "")
         panel = int(self.panel.get())
+        size = int(self.icon_size.get().split()[0]) if self.icon_size.current() > 0 else None
         reorder, left_buttons = self.reorder.get(), self.left_buttons.get()
 
         def apply_profile():
             if download:
                 whitesur.install(download)
-            if icons:
-                whitesur.install_icons()
-            xfce_profile.apply(report, panel, theme, reorder, left_buttons,
-                               icon_theme=whitesur.ICON_NAME if icons else "")
+            applied_theme = theme
+            if theme in WHITESUR_OPTIONS:
+                source = xfce_profile.installed_theme_paths().get(theme)
+                if source is None:
+                    raise ValueError("El tema WhiteSur seleccionado ya no está instalado.")
+                applied_theme = whitesur.prepare_contrast_theme(theme, source)
+            icon_theme = whitesur.matching_icons(theme) if icons else ""
+            xfce_profile.apply(report, panel, applied_theme, reorder, left_buttons,
+                               icon_theme=icon_theme, icon_size=size)
             return sorted(xfce_profile.installed_themes(), key=str.casefold) if download else None
 
         def applied(installed):

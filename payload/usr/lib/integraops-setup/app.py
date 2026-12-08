@@ -23,7 +23,7 @@ from xfce_dialog import DesktopProfileDialog
 BASE = Path("/usr/lib/integraops-setup")
 PKEXEC = "/usr/bin/pkexec"
 ENGINE = str(BASE / "engine")
-VERSION = "1.7.0"
+VERSION = "1.7.2"
 FAN_PROFILE = Path("/etc/integraops-hdd-fan")
 FAN_UNIT = "integraops-hdd-profile.service"
 FAN_STARTUP_LINK = Path("/etc/systemd/system/multi-user.target.wants") / FAN_UNIT
