@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+unit=integraops-hdd-profile.service
+
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    if systemctl is-enabled --quiet "$unit" && [ -r /etc/integraops-hdd-fan ]; then
+        systemctl start "$unit" ||
+            printf '%s\n' 'IntegraOps: el perfil del ventilador requiere revisión antes de activarse.' >&2
+    fi
+fi

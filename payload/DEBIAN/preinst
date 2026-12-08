@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+# Older releases used this name for their short-lived fan test.
+if [ "$1" = upgrade ] && [ -d /run/systemd/system ]; then
+    if systemctl is-active --quiet integraops-hdd-fan.service; then
+        systemctl stop integraops-hdd-fan.service
+    fi
+    if [ -e /run/integraops-hdd-fan/active ]; then
+        /usr/bin/python3 -I /usr/lib/integraops-setup/fan-control.py restore
+    fi
+fi

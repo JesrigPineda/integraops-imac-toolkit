@@ -1,0 +1,23 @@
+#!/bin/bash
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8
+readonly BASE=/usr/lib/integraops-setup
+source "$BASE/modules/probes.sh"
+source "$BASE/modules/packages.sh"
+[[ $EUID != 0 && $# -gt 0 ]] || exit 64
+if [[ $1 == plan ]]; then
+    shift
+    preview_modules "$@"
+    exit
+fi
+[[ $# == 1 ]] || exit 64
+case $1 in
+    hardware) hardware ;;
+    drivers) drivers ;;
+    connectivity) probe /usr/bin/python3 -I "$BASE/connectivity.py" ;;
+    optimize) optimize ;;
+    validate) validate ;;
+    system) pending_updates ;;
+    phones|printing|media|office|games|remote) package_status "$1" ;;
+    *) exit 64 ;;
+esac

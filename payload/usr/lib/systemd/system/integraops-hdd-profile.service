@@ -1,0 +1,22 @@
+[Unit]
+Description=IntegraOps HDD fan profile
+Conflicts=sleep.target
+Before=sleep.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/python3 -I -u /usr/lib/integraops-setup/fan-control.py run
+ExecStopPost=/usr/bin/python3 -I /usr/lib/integraops-setup/fan-control.py restore
+RuntimeDirectory=integraops-hdd-fan
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=25s
+TimeoutStopSec=10s
+WatchdogSec=12s
+WatchdogSignal=SIGKILL
+Restart=no
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

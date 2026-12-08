@@ -1,0 +1,55 @@
+#!/bin/bash -p
+set -eu
+[[ $EUID == 0 ]] || exit 64
+cd /
+unset BASH_ENV ENV SYSTEMD_BUS_ADDRESS DBUS_SYSTEM_BUS_ADDRESS SYSTEMD_UNIT_PATH SYSTEMCTL_FORCE_BUS
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8
+readonly BASE=/usr/lib/integraops-setup
+readonly UNIT=integraops-hdd-profile.service
+readonly PROFILE=/etc/integraops-hdd-fan
+
+exec 9>/run/integraops-hdd-profile.lock
+if ! flock -n 9; then
+    printf '%s\n' 'Ya hay un cambio de perfil en curso.' >&2
+    exit 1
+fi
+
+disable_startup() {
+    if /usr/bin/systemctl is-enabled --quiet "$UNIT"; then
+        /usr/bin/systemctl disable "$UNIT"
+    fi
+}
+
+restore_fan() {
+    /usr/bin/systemctl stop "$UNIT"
+    /usr/bin/python3 -I "$BASE/fan-control.py" restore
+}
+
+case ${1:-} in
+    save)
+        [[ $# == 3 && $2 =~ ^([0-9]|[1-9][0-9]|100)$ && $3 =~ ^(session|autostart)$ ]] || exit 64
+        /usr/bin/systemctl daemon-reload
+        restore_fan
+        disable_startup
+        temporary=$(mktemp /etc/.integraops-hdd-fan.XXXXXX)
+        trap 'rm -f -- "$temporary"' EXIT
+        printf '%s\n' "$2" > "$temporary"
+        chmod 0644 "$temporary"
+        mv -fT -- "$temporary" "$PROFILE"
+        trap - EXIT
+        if ! /usr/bin/systemctl start "$UNIT"; then
+            printf '%s\n' 'Porcentaje guardado. El control manual no se pudo activar.'
+            /usr/bin/systemctl show -p StatusText --value "$UNIT"
+            exit 1
+        fi
+        if [[ $3 == autostart ]]; then /usr/bin/systemctl enable "$UNIT"; fi
+        /usr/bin/systemctl show -p StatusText --value "$UNIT"
+        ;;
+    stop)
+        [[ $# == 1 ]] || exit 64
+        disable_startup
+        /usr/bin/systemctl stop "$UNIT"
+        /usr/bin/python3 -I "$BASE/fan-control.py" set-automatic
+        ;;
+    *) exit 64 ;;
+esac

@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+unit=integraops-hdd-profile.service
+
+case "$1" in
+    remove|upgrade|deconfigure)
+        if [ -d /run/systemd/system ]; then
+            systemctl stop "$unit"
+        fi
+        if [ -e /run/integraops-hdd-fan/active ]; then
+            /usr/bin/python3 -I /usr/lib/integraops-setup/fan-control.py restore
+        fi
+        if [ "$1" = remove ] && systemctl is-enabled --quiet "$unit"; then
+            systemctl disable "$unit"
+        fi
+        ;;
+esac

@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+if [ "$1" = purge ]; then
+    rm -f -- /etc/integraops-hdd-fan
+fi
+case "$1" in
+    remove|purge)
+        if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
+        ;;
+esac

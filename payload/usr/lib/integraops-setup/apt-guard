@@ -1,0 +1,31 @@
+#!/bin/bash -p
+# APT supplies the version-2 transaction over stdin while holding its package lock.
+set -eu
+export LC_ALL=C
+reject() {
+    printf 'Protección IntegraOps: %s\n' "$1" >&2
+    exit 1
+}
+
+IFS= read -r header && [[ $header == 'VERSION 2' ]] || reject 'protocolo de APT inesperado.'
+while :; do
+    IFS= read -r line || reject 'entrada de APT incompleta.'
+    if [[ -z $line ]]; then break; fi
+done
+while IFS=' ' read -r package old direction new action; do
+    [[ $package =~ ^[a-z0-9][a-z0-9+.-]*$ && $old == - && $direction == '<' && -n $new && $new != - ]] ||
+        reject "se detectó una modificación de un paquete existente o una acción inválida: $package."
+    case "$action" in
+        '**CONFIGURE**'|/*.deb) ;;
+        *) reject "operación de APT bloqueada para $package." ;;
+    esac
+    case "$package" in
+        linux-*|firmware-*|*-firmware|*-firmware-*|dkms|*-dkms*|*-microcode*|\
+        fwupd*|grub*|shim*|systemd-boot*|efibootmgr|flashrom|\
+        xserver-xorg*|nvidia*|*-nvidia*|fglrx*|bcmwl*|broadcom-sta*|\
+        mesa-vulkan-drivers|libgl1-mesa-dri|initramfs-tools*|dracut*|\
+        openssh-server|dropbear*|xrdp*|tigervnc-standalone-server)
+            reject "paquete crítico o servicio remoto: $package."
+            ;;
+    esac
+done

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=IntegraOps Setup
+GenericName=Preparación del equipo
+Comment=Diagnóstico y configuración de un equipo Linux
+Exec=/usr/bin/integraops-setup
+Icon=integraops-setup
+Terminal=false
+Categories=System;Settings;
+StartupNotify=true
+StartupWMClass=IntegraopsSetup
+Keywords=SMART;diagnóstico;configuración;

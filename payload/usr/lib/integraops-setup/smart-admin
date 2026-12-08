@@ -1,0 +1,6 @@
+#!/bin/bash -p
+set -eu
+[[ $EUID == 0 && $# == 0 ]] || exit 64
+cd /
+exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 \
+    /bin/bash -p /usr/lib/integraops-setup/admin.sh smart

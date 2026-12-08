@@ -1,0 +1,10 @@
+Package: integraops-setup
+Version: 1.7.0
+Section: admin
+Priority: optional
+Architecture: all
+Maintainer: IntegraOps
+Depends: bash, python3 (>= 3.10), python3-tk, pkexec | policykit-1, polkitd | policykit-1, smartmontools, pciutils, usbutils, util-linux, coreutils, apt, dpkg, systemd
+Description: Asistente gráfico de preparación y diagnóstico
+ IntegraOps Setup revisa discos y hardware, instala aplicaciones
+ compatibles y exporta un informe técnico local.
