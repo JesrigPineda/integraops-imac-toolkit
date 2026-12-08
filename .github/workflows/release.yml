@@ -60,3 +60,24 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --generate-notes \
             --title "IntegraOps Setup $VERSION" \
             dist/integraops-setup_all.deb dist/integraops-setup_instalador.zip
+
+      - name: Actualizar versión visible en el README
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          for attempt in 1 2 3; do
+            readme="$(gh api "repos/$GITHUB_REPOSITORY/contents/README.md?ref=main")"
+            original="$(jq -r .content <<< "$readme" | tr -d '\n')"
+            updated="$(printf '%s' "$original" | base64 -d |
+              sed -E "s/^(\[Versión estable: )v[0-9]+\.[0-9]+\.[0-9]+(\]\()/\1$latest\2/" | base64 -w0)"
+            [[ "$updated" != "$original" ]] || exit 0
+            if gh api --method PUT "repos/$GITHUB_REPOSITORY/contents/README.md" \
+              -f branch=main -f message="Update README to $latest" \
+              -f sha="$(jq -r .sha <<< "$readme")" -f content="$updated" --silent; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
