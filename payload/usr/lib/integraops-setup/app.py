@@ -18,6 +18,7 @@ from tkinter import filedialog, messagebox, ttk
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from thermal_report import rpm_target
+from xfce_dialog import DesktopProfileDialog
 
 BASE = Path("/usr/lib/integraops-setup")
 PKEXEC = "/usr/bin/pkexec"
@@ -149,6 +150,7 @@ class SetupApp:
         self.remote_code = ""
         self.fan_dialog = None
         self.fan_jobs = set()
+        self.desktop_dialog = None
         self.remote_state = tk.StringVar(root, "Sesión remota detenida")
         self.options = {}
         self.checks = []
@@ -265,6 +267,7 @@ class SetupApp:
         self.save_button.configure(menu=save_menu)
         self.save_button.pack(side="left", padx=6)
         ttk.Button(controls, text="Guía rápida", command=self.help).pack(side="left")
+        ttk.Button(controls, text="Escritorio XFCE", command=self.show_desktop).pack(side="left", padx=6)
         self.remote_button = ttk.Button(controls, text="Soporte remoto", command=self.show_remote)
         self.remote_button.pack(side="right")
         self.fan_button = ttk.Button(controls, text="Ventilador HDD", command=self.show_fan)
@@ -587,6 +590,12 @@ class SetupApp:
     def help(self):
         messagebox.showinfo("Guía rápida de verificación", HELP, parent=self.root)
 
+    def show_desktop(self):
+        if self.desktop_dialog is not None and self.desktop_dialog.winfo_exists():
+            self.desktop_dialog.lift()
+        else:
+            self.desktop_dialog = DesktopProfileDialog(self.root)
+
     def show_fan(self):
         if self.fan_dialog is not None:
             self.fan_dialog.lift()
@@ -883,6 +892,10 @@ class SetupApp:
             self.remote_dialog = None
 
     def close(self):
+        if (self.desktop_dialog is not None and self.desktop_dialog.winfo_exists()
+                and self.desktop_dialog.working):
+            self.desktop_dialog.lift()
+            return
         if self.fan_jobs:
             self.fan_dialog.lift()
             return

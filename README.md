@@ -31,6 +31,12 @@ Abre **IntegraOps Setup** desde el menú de aplicaciones. Las operaciones admini
 
 El diagnóstico consulta SMART, el hardware, los controladores y la conectividad. Una alerta SMART bloquea los cambios de paquetes.
 
+### Escritorio XFCE
+
+En una sesión XFCE con X11, abre **Escritorio XFCE**. Revisa el perfil detectado y elige el panel y el tema antes de aplicar. Puedes ordenar los applets existentes y mover los botones de ventana a la izquierda. Si el orden tarda en reflejarse, vuelve a iniciar sesión. **Restaurar ajustes** recupera la configuración respaldada.
+
+Para instalar WhiteSur, elige la variante clara u oscura en **Tema** y pulsa **Instalar y aplicar**. Al elegirlo se marcan **Iconos WhiteSur** y **Botones de ventana a la izquierda**. Puedes desmarcar cualquiera de las dos opciones. La primera descarga requiere internet. El tema y los iconos instalados quedan disponibles después de restaurar los ajustes.
+
 ### Ventilador HDD
 
 El perfil manual requiere un único SSD SATA interno en la bahía original, un ventilador HDD identificable y lecturas térmicas válidas. En **Ventilador HDD**, ajusta el porcentaje y pulsa **Guardar y aplicar**. Usa **Volver a automático** para detener el perfil y desactivar su arranque.
