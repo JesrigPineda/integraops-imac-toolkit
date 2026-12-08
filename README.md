@@ -45,7 +45,7 @@ python3 build.py
 python3 verify.py
 ```
 
-El paquete y el código fuente quedan en `dist/`. GitHub Actions publica los instaladores al subir una etiqueta `vX.Y.Z` que coincida con la versión del paquete.
+El paquete y el código fuente quedan en `dist/`. Para publicar una versión, incrementa `Version` en `payload/DEBIAN/control` y sube el cambio a `main`. GitHub Actions verifica el paquete, crea la etiqueta y publica los instaladores.
 
 ## Licencia
 

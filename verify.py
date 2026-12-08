@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
 
-from build import EXECUTABLES, MAINTAINER_SCRIPTS, PAYLOAD, ROOT, file_bytes, package_version
+from build import EXECUTABLES, MAINTAINER_SCRIPTS, PAYLOAD, ROOT, VERSION_MODULE, file_bytes, package_version
 
 
 BASE = PAYLOAD / "usr/lib/integraops-setup"
@@ -67,12 +67,14 @@ def verify_package(deb):
             files.add(name)
             assert entry.mode == (0o755 if name in EXECUTABLES else 0o644)
             data = archive.extractfile(entry).read()
-            assert data == file_bytes(PAYLOAD / name)
+            expected_data = (f"VERSION = {package_version(control)!r}\n".encode("utf-8")
+                             if name == VERSION_MODULE else file_bytes(PAYLOAD / name))
+            assert data == expected_data
             assert sums[name] == md5(data, usedforsecurity=False).hexdigest()
     assert files == sums.keys() and EXECUTABLES <= files
     expected = {path.relative_to(PAYLOAD).as_posix() for path in (PAYLOAD / "usr").rglob("*")
                 if path.is_file() and "__pycache__" not in path.parts}
-    assert files == expected
+    assert files == expected | {VERSION_MODULE}
 
     config = ConfigParser(interpolation=None)
     config.read(PAYLOAD / "usr/share/applications/integraops-setup.desktop", encoding="utf-8")

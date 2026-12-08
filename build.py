@@ -19,6 +19,7 @@ EXECUTABLES = {
     "usr/lib/integraops-setup/setup-admin",
     "usr/lib/integraops-setup/smart-admin",
 }
+VERSION_MODULE = "usr/lib/integraops-setup/_version.py"
 MAINTAINER_SCRIPTS = ("preinst", "postinst", "prerm", "postrm")
 
 
@@ -70,6 +71,7 @@ def main():
     size = sum((len(data) + 1023) // 1024 for data, _ in files.values())
     control = control.replace("Description: ", f"Installed-Size: {size}\nDescription: ", 1)
     version = package_version(control)
+    files[VERSION_MODULE] = (f"VERSION = {version!r}\n".encode("utf-8"), 0o644)
     sums = "".join(f"{md5(data, usedforsecurity=False).hexdigest()}  {name}\n"
                    for name, (data, _) in sorted(files.items()))
     controls = {"control": (control.encode("utf-8"), 0o644), "md5sums": (sums.encode(), 0o644)}

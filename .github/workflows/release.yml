@@ -2,8 +2,12 @@ name: Publicar instalador
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    paths:
+      - payload/DEBIAN/control
+      - .github/workflows/release.yml
+
+concurrency: publicar-instalador
 
 permissions:
   contents: write
@@ -17,13 +21,15 @@ jobs:
           persist-credentials: false
 
       - name: Compilar y verificar
+        id: build
         run: |
           version="$(python3 -c 'from build import PAYLOAD, file_bytes, package_version; print(package_version(file_bytes(PAYLOAD / "DEBIAN/control").decode("utf-8")))')"
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::La etiqueta debe coincidir con la versión estable del paquete (vX.Y.Z)."
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::La versión del paquete debe tener el formato X.Y.Z."
             exit 1
           fi
 
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           python3 build.py
           python3 verify.py
           cp "dist/integraops-setup_${version}_all.deb" dist/integraops-setup_all.deb
@@ -32,9 +38,25 @@ jobs:
 
       - name: Publicar archivos en GitHub Releases
         env:
+          VERSION: ${{ steps.build.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --latest --generate-notes \
-            --title "IntegraOps Setup ${GITHUB_REF_NAME#v}" \
+          tag="v$VERSION"
+          releases="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName,isLatest)"
+          latest="$(jq -r '.[] | select(.isLatest) | .tagName' <<< "$releases")"
+          if [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && dpkg --compare-versions "$VERSION" le "${latest#v}"; then
+            echo "La versión $latest ya está publicada y es igual o más reciente."
+            exit 0
+          fi
+          if jq -e --arg tag "$tag" 'any(.[]; .tagName == $tag)' <<< "$releases" >/dev/null; then
+            exit 0
+          fi
+          tag_refs="$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")"
+          if [[ -n "$tag_refs" && "$(tail -n 1 <<< "$tag_refs" | cut -f1)" != "$GITHUB_SHA" ]]; then
+            echo "::error::La etiqueta $tag apunta a otro commit."
+            exit 1
+          fi
+          gh release create "$tag" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --generate-notes \
+            --title "IntegraOps Setup $VERSION" \
             dist/integraops-setup_all.deb dist/integraops-setup_instalador.zip
