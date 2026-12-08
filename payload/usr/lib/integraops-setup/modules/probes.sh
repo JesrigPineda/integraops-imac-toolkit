@@ -16,6 +16,14 @@ hardware() {
     if [[ -r /etc/os-release ]]; then
         awk -F= '$1 == "PRETTY_NAME" {print "Sistema: " substr($0, 13)}' /etc/os-release
     fi
+    local desktop
+    case ":${XDG_CURRENT_DESKTOP,,}:" in
+        *:x-cinnamon:*|*:cinnamon:*) desktop=Cinnamon ;;
+        *:xfce:*) desktop=XFCE ;;
+        *:gnome:*|*:ubuntu:*) desktop=GNOME ;;
+        *) desktop=otro ;;
+    esac
+    printf 'Escritorio: %s · %s.\n' "$desktop" "$(uname -m)"
     uname --kernel-release --machine
     for key in sys_vendor product_name bios_version; do
         if [[ -r /sys/class/dmi/id/$key ]]; then

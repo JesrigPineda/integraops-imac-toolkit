@@ -15,6 +15,7 @@ BOARD_SENSORS = {
     "iMac11,2": {"Tm0p", "Tm0P"},
     "iMac11,3": {"Tm0p", "Tm0P"},
     "iMac12,1": {"Tm0p", "Tm0P"},
+    "iMac12,2": {"Tm0p", "Tm0P"},
 }
 
 

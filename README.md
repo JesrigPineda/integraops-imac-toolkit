@@ -2,7 +2,7 @@
 
 [![Versión estable](https://img.shields.io/github/v/release/JesrigPineda/integraops-imac-toolkit?label=versi%C3%B3n)](https://github.com/JesrigPineda/integraops-imac-toolkit/releases/latest)
 
-Asistente gráfico en español para diagnosticar y preparar iMac Intel con Ubuntu LTS 22.04, 24.04 o 26.04 y Linux Mint 21.x o 22.x basado en Ubuntu.
+Asistente gráfico en español para diagnosticar y preparar iMac Intel con Ubuntu LTS 22.04, 24.04 o 26.04 y Linux Mint 21.x o 22.x basado en Ubuntu, incluido Linux Mint 22.3 Cinnamon de 64 bits.
 
 ## Instalación
 
@@ -16,9 +16,15 @@ También está disponible el [instalador en ZIP](https://github.com/JesrigPineda
 
 1. Elige **Solo diagnóstico**, **Hogar** u **Oficina** y selecciona los módulos.
 2. Revisa **Plan** antes de iniciar el diagnóstico o autorizar la instalación de paquetes.
-3. Consulta **Resultados** y usa **Guardar…** para exportar el informe o el registro técnico como TXT.
+3. Consulta **Resultados** y usa **Exportar informe** para guardar los resultados o el registro técnico como TXT.
 
-El diagnóstico consulta SMART, el hardware, los controladores y la conectividad. Una alerta SMART bloquea los cambios de paquetes.
+El menú **Herramientas** agrupa la apariencia del escritorio, Ventilador HDD, Soporte remoto y la guía rápida.
+
+El diagnóstico consulta SMART, el hardware, los controladores y la conectividad. Cuando SMART informa la resistencia del SSD, muestra el desgaste consumido y la vida útil estimada restante. Una alerta SMART bloquea los cambios de paquetes. La conversión HEIF se instala por separado para que un conflicto no detenga la instalación de los demás paquetes multimedia.
+
+### Escritorio Cinnamon
+
+En Cinnamon, abre **Herramientas → Escritorio Cinnamon** para aplicar o restaurar el tema, los iconos y los botones de ventana. WhiteSur incluye la apariencia de Cinnamon. Puedes ajustar el panel desde la configuración de Cinnamon.
 
 ### Escritorio XFCE
 
@@ -28,7 +34,7 @@ Para instalar WhiteSur, elige la variante clara u oscura en **Tema** y pulsa **I
 
 ### Ventilador HDD
 
-El perfil manual requiere un único SSD SATA interno en la bahía original, un ventilador HDD identificable y lecturas térmicas válidas. En **Ventilador HDD**, ajusta el porcentaje y pulsa **Guardar y aplicar**. Usa **Volver a automático** para detener el perfil y desactivar su arranque.
+El perfil manual requiere un único SSD SATA interno en la bahía original, un ventilador HDD identificable y lecturas térmicas válidas. En **Ventilador HDD**, ajusta el porcentaje y pulsa **Guardar y aplicar**. Usa **Volver a automático** para detener el perfil y desactivar su arranque. En la iMac12,2, si la bahía no da una lectura válida, el perfil supervisa la CPU, la placa y la temperatura SMART del SSD.
 
 ## Compilación
 

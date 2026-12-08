@@ -153,7 +153,7 @@ def backup_exists():
 
 
 @contextmanager
-def locked_backup():
+def locked_backup(filename="xfce.json"):
     directory = state_directory()
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (directory / "xfce.lock").open("a") as lock:
@@ -161,7 +161,7 @@ def locked_backup():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise RuntimeError("Ya hay una operación de escritorio en curso.") from error
-        yield directory / "xfce.json"
+        yield directory / filename
 
 
 def save_backup(path, entries):

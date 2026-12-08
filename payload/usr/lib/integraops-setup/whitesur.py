@@ -54,13 +54,13 @@ def download_verified(url, digest, limit):
     return data
 
 
-def unpack_theme(data, directory, theme):
+def unpack_theme(data, directory, theme, sections):
     with tarfile.open(fileobj=BytesIO(data), mode="r:xz") as archive:
         for entry in archive:
             parts = PurePosixPath(entry.name).parts
             if not parts or parts[0] != theme or ".." in parts:
                 raise ValueError("El archivo de WhiteSur contiene rutas inesperadas.")
-            if len(parts) < 2 or parts[1] not in {"gtk-2.0", "gtk-3.0", "gtk-4.0", "xfwm4", "index.theme"}:
+            if len(parts) < 2 or parts[1] not in sections:
                 continue
             if entry.isdir():
                 continue
@@ -88,7 +88,7 @@ def install(theme):
     with TemporaryDirectory(prefix=".integraops-", dir=themes) as directory:
         stage = Path(directory) / theme
         stage.mkdir()
-        unpack_theme(data, stage, theme)
+        unpack_theme(data, stage, theme, {"gtk-2.0", "gtk-3.0", "gtk-4.0", "xfwm4", "index.theme", "cinnamon"})
         if not ready(stage):
             raise ValueError("La descarga de WhiteSur no contiene un tema GTK y XFWM completo.")
         try:
@@ -102,14 +102,68 @@ def ready(directory):
     return ((directory / "gtk-3.0/gtk.css").is_file() and (directory / "xfwm4/themerc").is_file())
 
 
-def contrast_theme_name(theme):
-    return f"{theme}-IntegraOps"
+CINNAMON_LIGHT_MENU = """
+.appmenu-background, .appmenu-context-menu {
+  background-color: #fafafa;
+  color: #242424;
+  border: 1px solid #d0d5d9;
+  border-radius: 8px;
+}
+.appmenu-sidebar { background-color: #edf0f3; color: #242424; }
+.appmenu-background .appmenu-sidebar-user-box .user-widget-label {
+  color: #242424;
+  text-shadow: none;
+  padding: 4px 0;
+}
+.appmenu-background .appmenu-application-button,
+.appmenu-background .appmenu-application-button-selected,
+.appmenu-background .appmenu-category-button,
+.appmenu-background .appmenu-category-button-selected,
+.appmenu-background .appmenu-category-button-greyed,
+.appmenu-background .appmenu-sidebar-button,
+.appmenu-background .appmenu-sidebar-button-selected {
+  spacing: 8px;
+  padding: 5px 8px;
+}
+.appmenu-background .appmenu-application-button,
+.appmenu-background .appmenu-category-button,
+.appmenu-background .appmenu-system-button { color: #242424; }
+.appmenu-background .appmenu-application-button-selected,
+.appmenu-background .appmenu-category-button-selected,
+.appmenu-background .appmenu-sidebar-button-selected,
+.appmenu-background .appmenu-application-button:hover,
+.appmenu-background .appmenu-category-button:hover,
+.appmenu-background .appmenu-sidebar-button:hover,
+.appmenu-background .appmenu-system-button:hover {
+  background-color: #dbeafe;
+  color: #173758;
+  border-radius: 6px;
+}
+.appmenu-background .appmenu-category-button-greyed { color: #5a626b; }
+.appmenu-background #appmenu-search-entry {
+  background-color: #ffffff;
+  color: #242424;
+  border: 1px solid #909aa4;
+  border-radius: 6px;
+  padding: 6px 8px;
+  caret-color: #242424;
+  selection-background-color: #175ba5;
+  selected-color: #ffffff;
+}
+.appmenu-background #appmenu-search-entry:focus { border-color: #175ba5; }
+.appmenu-background .appmenu-search-entry-icon { color: #46515b; }
+"""
 
 
-def prepare_contrast_theme(theme, source):
+def contrast_theme_name(theme, *, cinnamon=False):
+    suffix = "-Cinnamon-2" if cinnamon and theme == "WhiteSur-Light-solid" else ""
+    return f"{theme}-IntegraOps{suffix}"
+
+
+def prepare_contrast_theme(theme, source, *, cinnamon=False):
     if os.geteuid() == 0:
         raise ValueError("Prepara el tema WhiteSur con el usuario del escritorio.")
-    name = contrast_theme_name(theme)
+    name = contrast_theme_name(theme, cinnamon=cinnamon)
     themes = Path.home() / ".themes"
     target = themes / name
     if (target / "gtk-3.0/gtk.css").is_file():
@@ -140,6 +194,46 @@ def prepare_contrast_theme(theme, source):
             if not (target / "gtk-3.0/gtk.css").is_file():
                 raise
     return name
+
+
+def ensure_cinnamon(theme, source, contrast):
+    themes = Path.home() / ".themes"
+    target = themes / contrast / "cinnamon"
+    if (target / "cinnamon.css").is_file():
+        return
+    if target.exists() or target.is_symlink():
+        raise ValueError("La carpeta de apariencia Cinnamon está incompleta.")
+    source = source.resolve() / "cinnamon"
+    if theme != "WhiteSur-Light-solid" and (source / "cinnamon.css").is_file():
+        try:
+            target.symlink_to(source, target_is_directory=True)
+        except FileExistsError:
+            if not (target / "cinnamon.css").is_file():
+                raise
+        return
+    with TemporaryDirectory(prefix=".integraops-", dir=themes) as directory:
+        stage = Path(directory)
+        shell = stage / "cinnamon"
+        if (source / "cinnamon.css").is_file():
+            shell.mkdir()
+            for item in source.iterdir():
+                if item.name != "cinnamon.css":
+                    (shell / item.name).symlink_to(item, target_is_directory=item.is_dir())
+            (shell / "cinnamon.css").write_bytes((source / "cinnamon.css").read_bytes())
+        else:
+            data = download_verified(f"{SOURCE}/{theme}.tar.xz", VARIANTS[theme], MAX_DOWNLOAD)
+            unpack_theme(data, stage, theme, {"cinnamon"})
+        css = shell / "cinnamon.css"
+        if not css.is_file():
+            raise ValueError("La descarga no contiene la apariencia de Cinnamon.")
+        if theme == "WhiteSur-Light-solid":
+            with css.open("a", encoding="utf-8") as output:
+                output.write(CINNAMON_LIGHT_MENU)
+        try:
+            shell.rename(target)
+        except OSError:
+            if not (target / "cinnamon.css").is_file():
+                raise
 
 
 def unpack_icons(data, directory):

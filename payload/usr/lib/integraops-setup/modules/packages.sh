@@ -12,6 +12,63 @@ module_packages() {
 }
 
 readonly -a apt_install_rules=(--no-remove --no-install-recommends --no-upgrade)
+readonly -a apt_options=(
+    -o Dpkg::Use-Pty=0
+    -o DPkg::Lock::Timeout=25
+    -o Acquire::Retries=1
+    -o Acquire::http::Timeout=25
+    -o Acquire::https::Timeout=25
+    -o APT::Get::AllowUnauthenticated=false
+)
+readonly heif_package=libheif-examples
+
+safe_simulation() {
+    local simulation
+    if ! simulation=$(LC_ALL=C timeout --kill-after=2s 30s apt-get -s "${apt_install_rules[@]}" \
+            install -- "$@" 2>&1); then
+        printf '%s\n' "$simulation" 'La simulación falló. Revisa las dependencias y fuentes.'
+        return 20
+    fi
+    printf '%s\n' "$simulation"
+    if awk '
+        $1 == "Remv" || $1 == "Purg" || ($1 == "Inst" && $3 ~ /^\[/) { blocked=1 }
+        $1 == "Inst" { installing[$2]=1 }
+        $1 == "Conf" && !installing[$2] { blocked=1 }
+        END { exit !blocked }
+    ' <<< "$simulation"; then
+        printf '%s\n' 'La simulación requiere cambios en paquetes existentes. La protección de IntegraOps los bloqueará.'
+        return 20
+    fi
+}
+
+preview_install() {
+    local simulation new_packages
+    if ! simulation=$(safe_simulation "$@"); then
+        printf '%s\n' "$simulation"
+        return 20
+    fi
+    printf '%s\n' "$simulation"
+    new_packages=$(awk '/^Inst / {print $2}' <<< "$simulation" | paste -sd ' ' -)
+    if [[ -n $new_packages ]]; then
+        printf 'Instalación prevista con dependencias: %s\n' "$new_packages"
+    fi
+}
+
+install_new_packages() {
+    local hook="$BASE/apt-guard"
+    printf '%s\n' 'Simulando la instalación con APT.'
+    safe_simulation "$@" || return 20
+    printf '%s\n' 'Descargando e instalando. La protección de APT revisará la transacción antes de dpkg.'
+    if ! apt-get -y "${apt_options[@]}" "${apt_install_rules[@]}" \
+        -o "DPkg::Pre-Install-Pkgs::=$hook" \
+        -o "DPkg::Tools::options::$hook::Version=2" \
+        -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+        install -- "$@"; then
+        printf '%s\n' 'APT se detuvo. Consulta el registro y el estado de los paquetes.'
+        return 21
+    fi
+    printf 'APT completó la instalación de los paquetes solicitados (%s).\n' "$#"
+}
 
 requested_packages() {
     local module packages package
@@ -29,7 +86,7 @@ requested_packages() {
 }
 
 preview_modules() {
-    local targets module package state snapshot simulation new_packages
+    local targets module package state snapshot heif_pending=0 blocked=0
     local -A states=()
     local -a requested=() installed=() unavailable=() pending=()
     targets=$(requested_packages "$@") || return "$?"
@@ -67,7 +124,8 @@ preview_modules() {
     for package in "${requested[@]}"; do
         case ${states[$package]:-} in
             installed) installed+=("$package") ;;
-            candidate) pending+=("$package") ;;
+            candidate)
+                if [[ $package == "$heif_package" ]]; then heif_pending=1; else pending+=("$package"); fi ;;
             *) unavailable+=("$package") ;;
         esac
     done
@@ -75,24 +133,18 @@ preview_modules() {
     if (( ${#unavailable[@]} > 0 )); then printf 'Sin candidato en la caché actual: %s\n' "${unavailable[*]}"; fi
     if (( ${#pending[@]} > 0 )); then
         printf 'Paquetes solicitados pendientes: %s\n' "${pending[*]}"
-        if ! simulation=$(LC_ALL=C timeout --kill-after=2s 30s apt-get -s "${apt_install_rules[@]}" \
-                install -- "${pending[@]}" 2>&1); then
-            printf '%s\n' "$simulation" 'La simulación falló. Revisa las dependencias y fuentes.'
-            return 20
-        fi
-        printf '%s\n' "$simulation"
-        if awk '$1=="Remv" || ($1=="Inst" && $3 ~ /^\[/) { found=1 } END { exit !found }' <<< "$simulation"; then
-            printf '%s\n' 'La simulación requiere cambios en paquetes existentes. La protección de IntegraOps los bloqueará.'
-            return 20
-        fi
-        new_packages=$(awk '/^Inst / {print $2}' <<< "$simulation" | paste -sd ' ' -)
-        if [[ -n $new_packages ]]; then
-            printf 'Instalación prevista con dependencias: %s\n' "$new_packages"
-        fi
-    elif (( ${#unavailable[@]} == 0 )); then
+        preview_install "${pending[@]}" || blocked=1
+    elif (( ${#unavailable[@]} == 0 && heif_pending == 0 )); then
         printf '%s\n' 'La simulación no requiere instalar paquetes nuevos.'
     fi
-    if (( ${#unavailable[@]} > 0 )); then return 20; fi
+    if (( heif_pending )); then
+        printf 'Conversión HEIF (transacción independiente): %s\n' "$heif_package"
+        if ! preview_install "$heif_package"; then
+            printf '%s\n' 'HEIF omitido: la protección impide instalar la conversión con los índices actuales.'
+            blocked=1
+        fi
+    fi
+    if (( ${#unavailable[@]} > 0 || blocked )); then return 20; fi
     return 0
 }
 
@@ -128,18 +180,8 @@ supported_os() {
 
 apply_modules() {
     local approval=${1:-} module requested package candidate audit smart=0
-    local refresh=0 missing=0
+    local refresh=0 missing=0 heif_pending=0 heif_result=0
     local -a targets=()
-    local hook="$BASE/apt-guard"
-    local -a apt_options=(
-        -o Dpkg::Use-Pty=0
-        -o DPkg::Lock::Timeout=25
-        -o Acquire::Retries=1
-        -o Acquire::http::Timeout=25
-        -o Acquire::https::Timeout=25
-        -o APT::Get::AllowUnauthenticated=false
-    )
-
     [[ $approval == verified || $approval == allow-incomplete ]] || return 64
     shift
     requested=$(requested_packages "$@") || return "$?"
@@ -187,28 +229,23 @@ apply_modules() {
         if [[ -z $candidate || $candidate == '(none)' ]]; then
             printf 'Sin candidato en las fuentes configuradas: %s\n' "$package"
             missing=1
+        elif [[ $package == "$heif_package" ]]; then
+            heif_pending=1
         else
             pending+=("$package")
         fi
     done
     if (( ${#pending[@]} > 0 )); then
-        printf '%s\n' 'Simulando la instalación con APT.'
-        if ! LC_ALL=C apt-get -s "${apt_options[@]}" "${apt_install_rules[@]}" install -- "${pending[@]}"; then
-            printf '%s\n' 'La simulación falló. Revisa las dependencias y fuentes.'
-            return 21
-        fi
-        printf '%s\n' 'Descargando e instalando. La protección de APT revisará la transacción antes de dpkg.'
-        if ! apt-get -y "${apt_options[@]}" "${apt_install_rules[@]}" \
-            -o "DPkg::Pre-Install-Pkgs::=$hook" \
-            -o "DPkg::Tools::options::$hook::Version=2" \
-            -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-            install -- "${pending[@]}"; then
-            printf '%s\n' 'APT se detuvo. Consulta el registro y el estado de los paquetes.'
-            return 21
-        fi
-        printf 'APT completó la instalación de los paquetes solicitados (%s).\n' "${#pending[@]}"
-    elif (( ${#targets[@]} > 0 && missing == 0 )); then
+        install_new_packages "${pending[@]}" || return 21
+    elif (( ${#targets[@]} > 0 && missing == 0 && heif_pending == 0 )); then
         printf '%s\n' 'Los paquetes seleccionados ya estaban instalados.'
+    fi
+    if (( heif_pending )); then
+        install_new_packages "$heif_package" || heif_result=$?
+        if (( heif_result != 0 )); then
+            printf '%s\n' 'HEIF omitido: no se pudo completar la conversión de imágenes. Los demás paquetes se procesaron por separado.'
+            return "$heif_result"
+        fi
     fi
     if (( missing == 1 )); then return 20; fi
 }

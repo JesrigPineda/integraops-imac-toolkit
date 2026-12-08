@@ -6,8 +6,9 @@ from threading import Thread
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-import xfce_profile
+import cinnamon_profile
 import whitesur
+import xfce_profile
 
 
 WHITESUR_OPTIONS = {
@@ -17,9 +18,12 @@ WHITESUR_OPTIONS = {
 
 
 class DesktopProfileDialog(tk.Toplevel):
-    def __init__(self, parent):
+    def __init__(self, parent, *, cinnamon=False):
         super().__init__(parent)
-        self.title("Escritorio XFCE")
+        self.cinnamon = cinnamon
+        self.backend = cinnamon_profile if cinnamon else xfce_profile
+        self.desktop = "Cinnamon" if cinnamon else "XFCE"
+        self.title(f"Escritorio {self.desktop}")
         self.transient(parent)
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.working = False
@@ -34,25 +38,27 @@ class DesktopProfileDialog(tk.Toplevel):
         self.details = tk.StringVar(self)
         ttk.Label(pane, textvariable=self.details, wraplength=480, justify="left").grid(
             row=0, columnspan=2, sticky="w", pady=(0, 12))
-        ttk.Label(pane, text="Panel").grid(row=1, column=0, sticky="w", padx=(0, 12))
         self.panel = ttk.Combobox(pane, state="disabled", width=26)
-        self.panel.grid(row=1, column=1, sticky="ew")
         ttk.Label(pane, text="Tema").grid(row=2, column=0, sticky="w")
         self.theme = ttk.Combobox(pane, state="disabled", width=26)
         self.theme.grid(row=2, column=1, sticky="ew", pady=6)
         self.theme.bind("<<ComboboxSelected>>", self.select_theme)
-        ttk.Label(pane, text="Tamaño de iconos").grid(row=3, column=0, sticky="w", padx=(0, 12))
         self.icon_size = ttk.Combobox(pane, state="disabled", width=26)
-        self.icon_size.grid(row=3, column=1, sticky="ew", pady=(0, 6))
         self.reorder = tk.BooleanVar(self, False)
         self.left_buttons = tk.BooleanVar(self, False)
         self.matching_icons = tk.BooleanVar(self, False)
-        self.options = [
-            ttk.Checkbutton(pane, text="Ordenar los applets existentes", variable=self.reorder),
-            ttk.Checkbutton(pane, text="Botones de ventana a la izquierda", variable=self.left_buttons),
-        ]
-        for row, option in enumerate(self.options, 4):
-            option.grid(row=row, columnspan=2, sticky="w")
+        self.left_option = ttk.Checkbutton(pane, text="Botones de ventana a la izquierda",
+                                           variable=self.left_buttons, command=self.update_controls)
+        self.left_option.grid(row=5, columnspan=2, sticky="w")
+        self.options = [self.left_option]
+        if not cinnamon:
+            ttk.Label(pane, text="Panel").grid(row=1, column=0, sticky="w", padx=(0, 12))
+            self.panel.grid(row=1, column=1, sticky="ew")
+            ttk.Label(pane, text="Tamaño de iconos").grid(row=3, column=0, sticky="w", padx=(0, 12))
+            self.icon_size.grid(row=3, column=1, sticky="ew", pady=(0, 6))
+            order = ttk.Checkbutton(pane, text="Ordenar los applets existentes", variable=self.reorder)
+            order.grid(row=4, columnspan=2, sticky="w")
+            self.options.append(order)
         self.icons_option = ttk.Checkbutton(pane, text="Iconos WhiteSur", variable=self.matching_icons,
                                            command=self.update_apply_label)
         self.icons_option.grid(row=6, columnspan=2, sticky="w")
@@ -74,11 +80,13 @@ class DesktopProfileDialog(tk.Toplevel):
         self.panel.configure(state="readonly" if allowed else "disabled")
         self.theme.configure(state="readonly" if allowed else "disabled")
         self.icon_size.configure(state="readonly" if allowed else "disabled")
-        for control in (*self.options, self.apply_button):
+        for control in self.options:
             control.state(["!disabled" if allowed else "disabled"])
+        can_apply = allowed and (not self.cinnamon or self.theme.current() > 0 or self.left_buttons.get())
+        self.apply_button.state(["!disabled" if can_apply else "disabled"])
         self.icons_option.state(["!disabled" if allowed and self.uses_whitesur() else "disabled"])
         self.refresh_button.state(["disabled" if self.working else "!disabled"])
-        can_restore = not self.working and xfce_profile.backup_exists()
+        can_restore = not self.working and self.backend.backup_exists()
         self.restore_button.state(["!disabled" if can_restore else "disabled"])
 
     def run(self, operation, completed, status):
@@ -112,7 +120,7 @@ class DesktopProfileDialog(tk.Toplevel):
 
     def refresh(self):
         self.report = None
-        self.run(xfce_profile.evaluate, self.show_report, "Evaluando la sesión XFCE…")
+        self.run(self.backend.evaluate, self.show_report, f"Evaluando la sesión {self.desktop}…")
 
     def show_report(self, report):
         self.report = report
@@ -137,7 +145,9 @@ class DesktopProfileDialog(tk.Toplevel):
         self.details.set("\n".join(lines))
 
     def show_themes(self, installed, selected=""):
-        derived = {whitesur.contrast_theme_name(theme) for theme in WHITESUR_OPTIONS}
+        derived = {whitesur.contrast_theme_name(theme, cinnamon=cinnamon)
+                   for theme in WHITESUR_OPTIONS for cinnamon in (False, True)}
+        derived.add("WhiteSur-Light-solid-IntegraOps-Cinnamon")
         values = [self.keep_theme, *(name for name in installed if name not in derived)]
         self.theme_downloads = {}
         for theme, label in WHITESUR_OPTIONS.items():
@@ -175,10 +185,10 @@ class DesktopProfileDialog(tk.Toplevel):
         if download_icons:
             warnings.append("Se descargarán los iconos WhiteSur (aprox. 8 MB).")
         if warnings and not messagebox.askokcancel(
-                "Confirmar perfil XFCE", "\n".join(warnings), parent=self):
+                f"Confirmar perfil de {self.desktop}", "\n".join(warnings), parent=self):
             return
         theme = download or (self.theme.get() if self.theme.current() > 0 else "")
-        panel = int(self.panel.get())
+        panel = None if self.cinnamon else int(self.panel.get())
         size = int(self.icon_size.get().split()[0]) if self.icon_size.current() > 0 else None
         reorder, left_buttons = self.reorder.get(), self.left_buttons.get()
 
@@ -190,10 +200,15 @@ class DesktopProfileDialog(tk.Toplevel):
                 source = xfce_profile.installed_theme_paths().get(theme)
                 if source is None:
                     raise ValueError("El tema WhiteSur seleccionado ya no está instalado.")
-                applied_theme = whitesur.prepare_contrast_theme(theme, source)
+                applied_theme = whitesur.prepare_contrast_theme(theme, source, cinnamon=self.cinnamon)
+                if self.cinnamon:
+                    whitesur.ensure_cinnamon(theme, source, applied_theme)
             icon_theme = whitesur.matching_icons(theme) if icons else ""
-            xfce_profile.apply(report, panel, applied_theme, reorder, left_buttons,
-                               icon_theme=icon_theme, icon_size=size)
+            if self.cinnamon:
+                cinnamon_profile.apply(report, applied_theme, icon_theme, left_buttons)
+            else:
+                xfce_profile.apply(report, panel, applied_theme, reorder, left_buttons,
+                                   icon_theme=icon_theme, icon_size=size)
             return sorted(xfce_profile.installed_themes(), key=str.casefold) if download else None
 
         def applied(installed):
@@ -208,9 +223,9 @@ class DesktopProfileDialog(tk.Toplevel):
                  "Instalando WhiteSur…" if download or download_icons else "Aplicando el perfil…")
 
     def restore(self):
-        if messagebox.askokcancel("Restaurar escritorio XFCE",
+        if messagebox.askokcancel(f"Restaurar escritorio {self.desktop}",
                                   "Se restaurarán los ajustes respaldados por IntegraOps.", parent=self):
-            self.run(xfce_profile.restore,
+            self.run(self.backend.restore,
                      lambda _: self.details.set("Se restauraron los ajustes anteriores."),
                      "Restaurando los ajustes…")
 

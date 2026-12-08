@@ -15,15 +15,17 @@ import tempfile
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
+from tkinter import font as tkfont
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from thermal_report import rpm_target
 from xfce_dialog import DesktopProfileDialog
+import cinnamon_profile
 
 BASE = Path("/usr/lib/integraops-setup")
 PKEXEC = "/usr/bin/pkexec"
 ENGINE = str(BASE / "engine")
-VERSION = "1.7.2"
+VERSION = "1.7.9"
 FAN_PROFILE = Path("/etc/integraops-hdd-fan")
 FAN_UNIT = "integraops-hdd-profile.service"
 FAN_STARTUP_LINK = Path("/etc/systemd/system/multi-user.target.wants") / FAN_UNIT
@@ -47,14 +49,23 @@ PROFILES = {
     "Hogar": DIAGNOSTIC | {"system", "phones", "printing", "media"},
     "Oficina": DIAGNOSTIC | {"system", "printing", "office"},
 }
+PROFILE_DETAILS = {
+    "Solo diagnóstico": "Revisa el hardware y el estado del equipo.",
+    "Hogar": "Prepara el equipo para fotos, impresión y multimedia.",
+    "Oficina": "Prepara el equipo para impresión y ofimática.",
+    "Personalizado": "Elige las comprobaciones y los paquetes que necesitas.",
+}
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 INK = "#173339"
 MUTED = "#526b70"
-PAPER = "#f0f5f4"
+PAPER = "#edf3f2"
+SURFACE = "#ffffff"
+HEADER = "#12343b"
+LINE = "#cadbd8"
 TEAL = "#086a57"
 ALERT = "#9b3220"
 RESULT_LINES = {
-    "hardware": ("Sistema:", "product_name:", "Model name:", "Discos en bus interno:",
+    "hardware": ("Sistema:", "Escritorio:", "product_name:", "Model name:", "Discos en bus interno:",
                  "El ventilador HDD está", "El controlador applesmc no expone",
                  "La etiqueta del ventilador HDD no se pudo identificar"),
     "drivers": ("Consulta Controladores adicionales",),
@@ -79,7 +90,7 @@ ISSUE_LINES = (
     "El ventilador HDD ya está en modo manual", "El ventilador HDD volvió a modo manual",
     "El SMC devolvió un modo de ventilador desconocido", "El SMC no confirmó el modo automático",
     "Falta temperatura válida",
-    "Aviso de desgaste:", "Aviso de reserva:",
+    "Aviso de desgaste:", "Aviso de reserva:", "HEIF omitido:",
     "La simulación requiere cambios en paquetes existentes.",
 )
 
@@ -100,7 +111,7 @@ Sistema
 Abre Actualizador de software (Ubuntu) o Gestor de actualizaciones
 (Mint) para revisar cambios pendientes. Comprueba Wi-Fi y sonido.
 
-Consulta el README para transferencias largas y soporte remoto."""
+Abre Herramientas para acceder a la apariencia del escritorio, el ventilador HDD y el soporte remoto."""
 
 
 def important_output(key, line):
@@ -113,7 +124,8 @@ def important_output(key, line):
                 "ALERTA SMART", "SMART incompleto", "consulta SMART agotada", "consulta SMART interrumpida")))):
         return text, "alert"
     if key == "smart" and ("SMART sin alertas" in text or text.startswith(
-            ("Horas de uso:", "Ciclos de encendido:", "Reserva NVMe:"))):
+            ("Horas de uso:", "Modelo del disco:", "Vida útil estimada restante:",
+             "Ciclos de encendido:", "Reserva NVMe:", "Historial SMART:"))):
         return text, ""
     if key == "hardware" and re.match(r"fan[0-9]+ \((?:HDD|hard drive|hard disk)\b", text, re.I):
         return "Ventilador HDD:" + text.partition(":")[2], ""
@@ -142,6 +154,7 @@ class SetupApp:
         self.smart = None
         self.results = []
         self.preview_output = []
+        self.preview_code = None
         self.pending_review = None
         self.has_output = False
         self.remote_process = None
@@ -151,127 +164,173 @@ class SetupApp:
         self.fan_dialog = None
         self.fan_jobs = set()
         self.desktop_dialog = None
+        self.cinnamon = cinnamon_profile.active()
         self.remote_state = tk.StringVar(root, "Sesión remota detenida")
         self.options = {}
         self.checks = []
 
         root.title("IntegraOps Setup")
-        root.geometry("940x650")
-        root.minsize(760, 580)
+        scale = max(1, root.winfo_fpixels("1i") / 96)
+        width = min(round(960 * scale), root.winfo_screenwidth() - 36)
+        height = min(round(660 * scale), root.winfo_screenheight() - 64)
+        root.geometry(f"{width}x{height}")
+        root.minsize(min(round(740 * scale), width), min(round(530 * scale), height))
         root.configure(bg=PAPER)
         root.protocol("WM_DELETE_WINDOW", self.close)
 
         style = ttk.Style(root)
         style.theme_use("clam")
+        font = tkfont.nametofont("TkDefaultFont")
+        family = font.actual("family")
         style.configure("TFrame", background=PAPER)
         style.configure("TLabel", background=PAPER, foreground=INK)
-        style.configure("Section.TLabel", font=("TkDefaultFont", 11, "bold"))
         style.configure("Muted.TLabel", foreground=MUTED)
         style.configure("TCheckbutton", background=PAPER, foreground=INK, padding=(0, 2))
+        style.configure("Surface.TFrame", background=SURFACE)
+        style.configure("Surface.TLabel", background=SURFACE, foreground=INK)
+        style.configure("SurfaceMuted.TLabel", background=SURFACE, foreground=MUTED)
+        style.configure("SurfaceHeading.TLabel", background=SURFACE, foreground=INK,
+                        font=(family, 11, "bold"))
+        style.configure("Surface.TCheckbutton", background=SURFACE)
+        style.map("Surface.TCheckbutton", background=[("active", PAPER)])
+        style.configure("Header.TMenubutton", background=HEADER, foreground="white",
+                        arrowcolor="white", bordercolor="#477078", padding=(11, 6))
+        style.map("Header.TMenubutton", background=[("active", "#27515a"), ("pressed", "#27515a")])
+        style.configure("TCombobox", padding=5)
+        style.map("TCombobox", fieldbackground=[("readonly", SURFACE)])
+        style.configure("Review.TFrame", background="#e9f4f0")
+        style.configure("Review.TLabel", background="#e9f4f0", foreground=INK,
+                        font=(family, 10, "bold"))
+        style.configure("Review.TCheckbutton", background="#e9f4f0")
+        style.configure("TButton", padding=(10, 6), background=SURFACE, foreground=INK, bordercolor=LINE)
+        style.map("TButton", background=[("pressed", LINE), ("active", PAPER)])
         style.configure("Primary.TButton", background=TEAL, foreground="white", padding=(14, 7))
         style.map("Primary.TButton", background=[("disabled", "#637b76"), ("active", "#075444")])
-        style.configure("TButton", padding=(10, 6))
-        style.configure("TNotebook", background=PAPER)
-        style.configure("TNotebook.Tab", padding=(12, 7))
-        style.configure("Horizontal.TProgressbar", background=TEAL, troughcolor="#d5e4e0")
+        style.configure("TMenubutton", background=SURFACE, foreground=INK, bordercolor=LINE)
+        style.configure("TNotebook", background=PAPER, bordercolor=LINE, tabmargins=(0, 0, 0, 0))
+        style.configure("TNotebook.Tab", padding=(14, 8), foreground=MUTED, background=PAPER)
+        style.map("TNotebook.Tab", background=[("selected", SURFACE)], foreground=[("selected", INK)])
+        style.configure("Horizontal.TProgressbar", background=TEAL, troughcolor=LINE, thickness=5)
 
-        header = tk.Frame(root, bg="#12343b", padx=22, pady=16)
+        header = tk.Frame(root, bg=HEADER, padx=22, pady=15)
         header.pack(fill="x")
-        tk.Label(header, text="IntegraOps Setup", bg="#12343b", fg="white",
-                 font=("TkDefaultFont", 21, "bold")).pack(anchor="w")
-        tk.Label(header, text="Preparación y diagnóstico del equipo",
-                 bg="#12343b", fg="#bfddd8").pack(anchor="w")
+        tools_button = ttk.Menubutton(header, text="Herramientas", style="Header.TMenubutton")
+        tools_button.pack(side="right")
+        self.tools_menu = tk.Menu(tools_button, tearoff=False)
+        self.tools_menu.add_command(label="Escritorio Cinnamon" if self.cinnamon else "Escritorio XFCE",
+                                    command=self.show_desktop)
+        self.tools_menu.add_command(label="Ventilador HDD", command=self.show_fan)
+        self.tools_menu.add_command(label="Soporte remoto", command=self.show_remote)
+        self.tools_menu.add_separator()
+        self.tools_menu.add_command(label="Guía rápida", command=self.help)
+        tools_button.configure(menu=self.tools_menu)
+        tk.Label(header, text="IntegraOps Setup", bg=HEADER, fg="white", padx=0,
+                 font=(family, 20, "bold")).pack(anchor="w")
+        tk.Label(header, text="Preparación y diagnóstico del equipo", padx=0,
+                 bg=HEADER, fg="#bfddd8").pack(anchor="w")
 
-        body = ttk.Frame(root, padding=(18, 13, 18, 8))
+        body = ttk.Frame(root, padding=(20, 16, 20, 12))
         body.pack(fill="both", expand=True)
-        body.rowconfigure(1, weight=1)
+        body.rowconfigure(0, weight=1)
         body.columnconfigure(1, weight=1)
-        config = ttk.Frame(body)
-        config.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        ttk.Label(config, text="Perfil de preparación", style="Section.TLabel").pack(anchor="w")
+        sidebar = ttk.Frame(body, padding=12, style="Surface.TFrame")
+        sidebar.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
+        sidebar.columnconfigure(0, weight=1)
+        sidebar.rowconfigure(3, weight=1)
+        ttk.Label(sidebar, text="Perfil de preparación", style="SurfaceHeading.TLabel").grid(row=0, sticky="w")
         self.profile = tk.StringVar(root, "Solo diagnóstico")
-        self.profile_picker = ttk.Combobox(config, textvariable=self.profile, state="readonly",
+        self.profile_picker = ttk.Combobox(sidebar, textvariable=self.profile, state="readonly",
                                            values=(*PROFILES, "Personalizado"), width=25)
-        self.profile_picker.pack(anchor="w", pady=(4, 0))
+        self.profile_picker.grid(row=1, columnspan=2, sticky="ew", pady=(6, 0))
         self.profile_picker.bind("<<ComboboxSelected>>", self.apply_profile)
-        selection = tk.Canvas(body, width=290, highlightthickness=0, bg=PAPER)
-        selection.grid(row=1, column=0, sticky="nsew")
-        picker = ttk.Frame(selection)
+        module_width = max(font.measure(name) for name, _ in MODULES.values())
+        sidebar_width = max(252, module_width + 38)
+        self.profile_detail = tk.StringVar(root)
+        ttk.Label(sidebar, textvariable=self.profile_detail, style="SurfaceMuted.TLabel",
+                  justify="left", wraplength=sidebar_width - 14).grid(
+                      row=2, columnspan=2, sticky="w", pady=(6, 9))
+        selection = tk.Canvas(sidebar, width=sidebar_width, height=1, highlightthickness=0, bg=SURFACE)
+        selection.grid(row=3, column=0, sticky="nsew")
+        picker = ttk.Frame(selection, style="Surface.TFrame")
         pane = selection.create_window((0, 0), anchor="nw", window=picker)
         selection.bind("<Configure>", lambda event: selection.itemconfigure(pane, width=event.width))
         picker.bind("<Configure>", lambda event: selection.configure(scrollregion=selection.bbox("all")))
-        picker_bar = ttk.Scrollbar(body, command=selection.yview)
-        picker_bar.grid(row=1, column=0, sticky="nse")
+        picker_bar = ttk.Scrollbar(sidebar, command=selection.yview)
+        picker_bar.grid(row=3, column=1, sticky="ns")
         selection.configure(yscrollcommand=picker_bar.set)
-        picker.configure(padding=(0, 0, 15, 0))
-        for title, keys in (("Diagnóstico", DIAGNOSTIC), ("Software y sistema", WRITES)):
-            ttk.Label(picker, text=title, style="Section.TLabel").pack(anchor="w", pady=(6, 4))
+        picker.configure(padding=(0, 0, 6, 0))
+        for title, keys in (("Comprobaciones", DIAGNOSTIC), ("Cambios de paquetes", WRITES)):
+            ttk.Label(picker, text=title, style="SurfaceHeading.TLabel").pack(anchor="w", pady=(6, 4))
             for key, (name, detail) in MODULES.items():
                 if key not in keys:
                     continue
                 selected = tk.BooleanVar(root, key in DIAGNOSTIC)
                 self.options[key] = selected
-                check = ttk.Checkbutton(picker, text=name, variable=selected, command=self.selection_changed)
+                check = ttk.Checkbutton(picker, text=name, variable=selected, command=self.selection_changed,
+                                        style="Surface.TCheckbutton")
                 check.pack(anchor="w")
                 self.checks.append(check)
                 check.bind("<FocusIn>", lambda event: self.show_selection(selection, picker, event.widget))
-                ttk.Label(picker, text=detail, style="Muted.TLabel",
-                          wraplength=260).pack(anchor="w", padx=(22, 0), pady=(0, 3))
+                ttk.Label(picker, text=detail, style="SurfaceMuted.TLabel",
+                          wraplength=sidebar_width - 36).pack(anchor="w", padx=(22, 0), pady=(0, 6))
         for widget in (selection, picker, *picker.winfo_children()):
             widget.bind("<Button-4>", lambda event: selection.yview_scroll(-2, "units"))
             widget.bind("<Button-5>", lambda event: selection.yview_scroll(2, "units"))
             widget.bind("<MouseWheel>", lambda event: selection.yview_scroll(-event.delta // 60, "units"))
 
         self.output_tabs = ttk.Notebook(body)
-        self.output_tabs.grid(row=0, column=1, rowspan=2, sticky="nsew", padx=(18, 0))
+        self.output_tabs.grid(row=0, column=1, sticky="nsew")
         plan_pane = ttk.Frame(self.output_tabs)
         self.output_tabs.add(plan_pane, text="Plan")
-        self.review_actions = ttk.Frame(plan_pane, padding=(10, 8))
+        self.review_actions = ttk.Frame(plan_pane, padding=(14, 10), style="Review.TFrame")
+        ttk.Label(self.review_actions, text="Revisa los cambios antes de autorizarlos",
+                  style="Review.TLabel").pack(anchor="w")
         self.incomplete_ok = tk.BooleanVar(root, False)
         self.incomplete_check = ttk.Checkbutton(
-            self.review_actions, text="Acepto continuar con SMART incompleto", variable=self.incomplete_ok,
+            self.review_actions, text="Permitir cambios de paquetes con SMART incompleto", variable=self.incomplete_ok,
             command=lambda: self.approve_button.state(["!disabled" if self.incomplete_ok.get() else "disabled"]),
+            style="Review.TCheckbutton",
         )
-        self.review_buttons = ttk.Frame(self.review_actions)
-        self.review_buttons.pack(fill="x")
-        self.approve_button = ttk.Button(self.review_buttons, text="Autorizar cambios",
-                                         style="Primary.TButton", command=lambda: self.review_changes(True))
-        self.approve_button.pack(side="right")
-        self.skip_button = ttk.Button(self.review_buttons, text="Continuar sin instalar",
-                                      command=lambda: self.review_changes(False))
-        self.skip_button.pack(side="right", padx=(0, 8))
         self.plan = self.output_view(plan_pane, "TkDefaultFont")
         self.summary = self.output_tab("Resultados", "TkDefaultFont")
         for widget in (self.plan, self.summary):
-            widget.tag_configure("heading", font=("TkDefaultFont", 11, "bold"), spacing1=6, spacing3=4)
+            widget.tag_configure("heading", font=(family, 11, "bold"), spacing1=6, spacing3=4)
             widget.tag_configure("alert", foreground=ALERT, spacing1=3, spacing3=3)
             widget.tag_configure("muted", foreground=MUTED)
         self.log = self.output_tab("Registro técnico", "TkFixedFont")
         self.output_tabs.enable_traversal()
-        self.write_output(self.summary, [("Ejecuta la selección para ver los resultados del equipo.", "muted")])
-        self.status = tk.StringVar(root, "Listo para revisar el equipo")
-        ttk.Label(body, textvariable=self.status, wraplength=700).grid(
-            row=2, column=0, columnspan=2, sticky="w", pady=(9, 4))
-        self.progress = ttk.Progressbar(body, mode="determinate")
-        self.progress.grid(row=3, column=0, columnspan=2, sticky="ew")
-
-        controls = ttk.Frame(root, padding=(18, 5, 18, 13))
-        controls.pack(fill="x")
+        self.write_output(self.summary, [
+            ("Todavía no hay un informe\n", "heading"),
+            ("Inicia la revisión para ver el estado del equipo y los avisos de cada módulo.", "muted"),
+        ])
+        ttk.Separator(root).pack(fill="x")
+        footer = ttk.Frame(root, padding=(20, 9, 20, 13))
+        footer.pack(fill="x")
+        footer.columnconfigure(0, weight=1)
+        self.status = tk.StringVar(root, "Listo para iniciar")
+        status_line = ttk.Label(footer, textvariable=self.status)
+        status_line.grid(row=0, sticky="w", pady=(0, 5))
+        footer.bind("<Configure>", lambda event: status_line.configure(wraplength=max(1, event.width - 40)))
+        self.progress = ttk.Progressbar(footer, mode="determinate")
+        self.progress.grid(row=1, sticky="ew", pady=(0, 9))
+        self.progress.grid_remove()
+        controls = ttk.Frame(footer)
+        controls.grid(row=2, sticky="ew")
         self.start_button = ttk.Button(controls, text="Iniciar diagnóstico",
                                        style="Primary.TButton", command=self.start)
-        self.start_button.pack(side="left")
-        self.save_button = ttk.Menubutton(controls, text="Guardar…", state="disabled")
+        self.start_button.pack(side="right")
+        self.diagnose_button = ttk.Button(controls, text="Solo diagnóstico",
+                                         command=lambda: self.start(diagnostics_only=True))
+        self.approve_button = ttk.Button(controls, text="Autorizar cambios",
+                                         style="Primary.TButton", command=lambda: self.review_changes(True))
+        self.skip_button = ttk.Button(controls, text="Continuar sin aplicar",
+                                      command=lambda: self.review_changes(False))
+        self.save_button = ttk.Menubutton(controls, text="Exportar informe", state="disabled")
         save_menu = tk.Menu(self.save_button, tearoff=False)
         save_menu.add_command(label="Guardar resultados", command=lambda: self.save("resultados"))
         save_menu.add_command(label="Guardar registro técnico", command=lambda: self.save("registro-tecnico"))
         self.save_button.configure(menu=save_menu)
-        self.save_button.pack(side="left", padx=6)
-        ttk.Button(controls, text="Guía rápida", command=self.help).pack(side="left")
-        ttk.Button(controls, text="Escritorio XFCE", command=self.show_desktop).pack(side="left", padx=6)
-        self.remote_button = ttk.Button(controls, text="Soporte remoto", command=self.show_remote)
-        self.remote_button.pack(side="right")
-        self.fan_button = ttk.Button(controls, text="Ventilador HDD", command=self.show_fan)
-        self.fan_button.pack(side="right", padx=6)
+        self.save_button.pack(side="left")
         self.render_plan()
         self.root.after(70, self.receive_events)
 
@@ -286,8 +345,9 @@ class SetupApp:
         content.pack(side="top", fill="both", expand=True)
         scrollbar = ttk.Scrollbar(content)
         scrollbar.pack(side="right", fill="y")
-        widget = tk.Text(content, wrap="word", state="disabled", bg="white", fg=INK,
-                         relief="flat", padx=14, pady=10, width=30, height=8,
+        widget = tk.Text(content, wrap="word", state="disabled", bg=SURFACE, fg=INK,
+                         relief="flat", padx=16, pady=13, spacing1=2, width=30, height=8,
+                         selectbackground="#c6e6de", selectforeground=INK,
                          font=font, yscrollcommand=scrollbar.set)
         widget.pack(side="left", fill="both", expand=True)
         scrollbar.configure(command=widget.yview)
@@ -311,23 +371,29 @@ class SetupApp:
     def render_plan(self):
         selected = self.chosen_modules()
         requested = [key for key in selected if key in WRITES]
+        self.profile_detail.set(PROFILE_DETAILS[self.profile.get()])
         entries = [
-            ("Diagnóstico del equipo\n", "heading"),
-            ("Se revisan los discos con SMART y se identifica el hardware. SMART puede pedir autorización.\n", ""),
+            ("Comprobaciones\n", "heading"),
+            ("- Discos SMART e inventario de hardware\n", ""),
         ]
-        entries.extend((f"• {MODULES[key][0]}\n", "") for key in selected if key in DIAGNOSTIC)
+        entries.extend((f"- {MODULES[key][0]}\n", "") for key in selected if key in DIAGNOSTIC)
+        entries.append(("La lectura SMART puede pedir autorización.\n", "muted"))
         entries.append(("\nCambios de paquetes\n", "heading"))
         if requested:
-            entries.extend((f"• {MODULES[key][0]}\n", "") for key in requested)
-            entries.append(("Después del diagnóstico podrás revisar la simulación antes de autorizar.\n", "muted"))
+            entries.extend((f"- {MODULES[key][0]}\n", "") for key in requested)
+            entries.append(("Revisarás la simulación de APT antes de decidir si autorizas los cambios.\n", "muted"))
         else:
-            entries.append(("Solo se harán comprobaciones de lectura.\n", "muted"))
+            entries.append(("Este plan realiza comprobaciones de lectura.\n", "muted"))
         self.plan.configure(state="normal")
         self.plan.delete("1.0", "end")
         self.plan.configure(state="disabled")
         self.write_output(self.plan, entries)
         self.plan.see("1.0")
-        self.start_button.configure(text="Revisar y preparar" if requested else "Iniciar diagnóstico")
+        self.start_button.configure(text="Revisar cambios" if requested else "Iniciar diagnóstico")
+        if requested:
+            self.diagnose_button.pack(side="right", padx=(0, 8))
+        else:
+            self.diagnose_button.pack_forget()
 
     @staticmethod
     def show_selection(canvas, picker, widget):
@@ -344,10 +410,12 @@ class SetupApp:
     @staticmethod
     def write_output(widget, entries, index="end"):
         if entries:
+            follow = index == "end" and widget.yview()[1] >= 0.999
             widget.configure(state="normal")
-            for text, tag in entries:
+            for text, tag in entries if index == "end" else reversed(entries):
                 widget.insert(index, text, (tag,) if tag else ())
-            widget.see(index)
+            if follow:
+                widget.see("end")
             widget.configure(state="disabled")
 
     def append(self, text, result=None, tag=""):
@@ -362,24 +430,29 @@ class SetupApp:
             widget.configure(state="disabled")
         self.has_output = True
 
-    def start(self):
+    def start(self, *, diagnostics_only=False):
+        if self.busy or self.fan_jobs:
+            return
         self.busy = True
         self.selected = self.chosen_modules()
+        if diagnostics_only:
+            self.selected = [key for key in self.selected if key in DIAGNOSTIC]
         self.smart = None
         self.results = []
         self.preview_output = []
+        self.preview_code = None
         self.done = 0
         self.render_plan()
         self.reset_output()
         self.output_tabs.select(1)
         time = dt.datetime.now().astimezone().isoformat(timespec="seconds")
         choices = ", ".join(MODULES[key][0] for key in self.selected) or "SMART y hardware"
-        self.append(f"IntegraOps Setup {VERSION}\nInicio: {time}\nMódulos: {choices}\n",
+        mode = "Preparación con revisión de APT" if any(key in WRITES for key in self.selected) else "Solo diagnóstico"
+        self.append(f"IntegraOps Setup {VERSION}\nInicio: {time}\nModo: {mode}\nMódulos: {choices}\n",
                     f"IntegraOps Setup {VERSION}\nInicio: {time}\n", "muted")
-        self.start_button.state(["disabled"])
+        self.start_button.configure(text="Revisión en curso")
         self.profile_picker.state(["disabled"])
-        self.remote_button.state(["disabled"])
-        self.fan_button.state(["disabled"])
+        self.update_action_state()
         self.save_button.state(["!disabled"])
         for checkbox in self.checks:
             checkbox.state(["disabled"])
@@ -404,6 +477,7 @@ class SetupApp:
                 self.remaining.append((key, MODULES[key][0], [ENGINE, key]))
         self.total = len(self.remaining)
         self.progress.configure(maximum=self.total, value=0)
+        self.progress.grid()
         self.next_step()
 
     def next_step(self):
@@ -411,7 +485,7 @@ class SetupApp:
             self.finish()
             return
         key, label, command = self.remaining.pop(0)
-        self.status.set(f"{self.done + 1} de {self.total} · {label}")
+        self.status.set(f"Paso {self.done + 1} de {self.total} · {label}")
         self.append(f"\n--- {label} ---\n", f"\n{label}\n", "heading")
         if key == "apply":
             self.offer_review(label)
@@ -432,22 +506,30 @@ class SetupApp:
 
         self.pending_review = label
         content = [("\nVista previa de APT\n", "heading"), *self.preview_output]
+        if self.preview_code != 0:
+            content.append(("La vista previa quedó incompleta. Consulta el registro técnico.\n", "alert"))
         if not self.preview_output:
-            content.append(("No se pudo obtener el detalle de APT. El registro técnico contiene el resultado.\n", "alert"))
+            content.append(("APT no proporcionó el detalle de los paquetes.\n", "alert"))
         self.incomplete_ok.set(False)
         if self.smart == 11:
             content.append(("SMART está incompleto. Autoriza solo si aceptas continuar con ese resultado.\n", "alert"))
             self.approve_button.state(["disabled"])
-            self.incomplete_check.pack(anchor="w", before=self.review_buttons, pady=(0, 6))
+            self.incomplete_check.pack(anchor="w", pady=(6, 0))
         else:
             self.incomplete_check.pack_forget()
             self.approve_button.state(["!disabled"])
         content.append(("El plan usa los índices actuales. Si se actualizan, la lista puede variar. "
                         "IntegraOps volverá a comprobar SMART y simulará la instalación antes de aplicarla.\n", "muted"))
+        review_start = self.plan.index("end-1c")
         self.write_output(self.plan, content)
-        self.review_actions.pack(side="bottom", fill="x", before=self.plan.master)
+        self.review_actions.pack(side="top", fill="x", before=self.plan.master)
         self.output_tabs.select(0)
-        self.status.set("Revisa el plan de APT y decide si quieres autorizarlo")
+        self.plan.yview(review_start)
+        self.start_button.pack_forget()
+        self.diagnose_button.pack_forget()
+        self.approve_button.pack(side="right")
+        self.skip_button.pack(side="right", padx=(0, 8))
+        self.status.set("Decide si quieres autorizar los cambios o continuar con el diagnóstico")
         self.skip_button.focus_set()
 
     def review_changes(self, approved):
@@ -456,6 +538,9 @@ class SetupApp:
             return
         self.pending_review = None
         self.review_actions.pack_forget()
+        self.approve_button.pack_forget()
+        self.skip_button.pack_forget()
+        self.start_button.pack(side="right")
         self.output_tabs.select(1)
         if not approved:
             message = "Se eligió continuar con las comprobaciones de solo lectura.\n"
@@ -531,6 +616,8 @@ class SetupApp:
     def complete_step(self, key, label, code):
         if key == "smart":
             self.smart = code
+        if key == "preview":
+            self.preview_code = code
         if code is None:
             result = "Omitido"
         elif code == 0:
@@ -552,23 +639,37 @@ class SetupApp:
 
     def finish(self):
         self.busy = False
+        self.progress.grid_remove()
         self.append("\n--- Resumen ---\n")
         for label, result in self.results:
             self.append(f"• {label}: {result}\n")
         completed = sum(result == "Completado" for _, result in self.results)
-        if completed == len(self.results):
-            self.status.set("Ejecución completada · reporte disponible")
-            verdict = f"{completed} etapas completadas\n"
-        else:
-            self.status.set("Ejecución finalizada · revisa los resultados")
-            verdict = f"{completed} de {len(self.results)} etapas completadas · revisa los avisos\n"
-        self.write_output(self.summary, [(verdict, "heading")], index="1.0")
-        self.start_button.state(["!disabled"])
+        skipped = sum(result == "Omitido" for _, result in self.results)
+        attention = len(self.results) - completed - skipped
+        counts = [f"{completed} de {len(self.results)} pasos completados"]
+        if skipped:
+            counts.append(f"{skipped} sin aplicar")
+        if attention:
+            counts.append(f"{attention} para revisar")
+        message = "Revisión finalizada con avisos" if attention else "Revisión finalizada"
+        self.status.set(message + " · Informe disponible")
+        self.write_output(self.summary, [(f"{message}\n", "heading"),
+                                         (" · ".join(counts) + "\n", "muted")], index="1.0")
+        if self.output_tabs.index("current") != 2:
+            self.output_tabs.select(1)
+            self.summary.see("1.0")
+        self.render_plan()
+        self.update_action_state()
         self.profile_picker.state(["!disabled"])
-        self.remote_button.state(["!disabled"])
-        self.fan_button.state(["!disabled"])
         for checkbox in self.checks:
             checkbox.state(["!disabled"])
+
+    def update_action_state(self):
+        blocked = self.busy or bool(self.fan_jobs)
+        self.start_button.state(["disabled" if blocked else "!disabled"])
+        self.diagnose_button.state(["disabled" if blocked else "!disabled"])
+        self.tools_menu.entryconfigure("Soporte remoto", state="disabled" if blocked else "normal")
+        self.tools_menu.entryconfigure("Ventilador HDD", state="disabled" if self.busy else "normal")
 
     def save(self, kind):
         widget = self.summary if kind == "resultados" else self.log
@@ -594,7 +695,7 @@ class SetupApp:
         if self.desktop_dialog is not None and self.desktop_dialog.winfo_exists():
             self.desktop_dialog.lift()
         else:
-            self.desktop_dialog = DesktopProfileDialog(self.root)
+            self.desktop_dialog = DesktopProfileDialog(self.root, cinnamon=self.cinnamon)
 
     def show_fan(self):
         if self.fan_dialog is not None:
@@ -735,8 +836,7 @@ class SetupApp:
         self.fan_boot_check.state(["disabled"])
         self.fan_apply.state(["disabled"])
         self.fan_restore.state(["disabled"])
-        self.start_button.state(["disabled"])
-        self.remote_button.state(["disabled"])
+        self.update_action_state()
         self.save_button.state(["!disabled"])
         self.fan_status.set("Solicitando autorización de administrador…")
         command = [PKEXEC, "--disable-internal-agent", str(BASE / "fan-admin"), action, *arguments]
@@ -772,8 +872,7 @@ class SetupApp:
             self.fan_autostart.set(FAN_STARTUP_LINK.is_symlink())
             self.fan_apply.state(["!disabled"])
             self.fan_restore.state(["!disabled"])
-            self.start_button.state(["!disabled"])
-            self.remote_button.state(["!disabled"])
+            self.update_action_state()
         elif action == "stop":
             self.fan_restore.state(["!disabled"])
 

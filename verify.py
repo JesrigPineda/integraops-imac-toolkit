@@ -152,7 +152,7 @@ def verify_scripts(bash):
              "power_on_hours": 0, "temperature": 32, "percentage_used": 0, "power_cycles": 42,
              "available_spare": 8, "available_spare_threshold": 10}},
          ("0 h", "32 °C", "0 % consumido", "Ciclos de encendido: 42",
-          "Reserva NVMe: 8 %", "Aviso de reserva:")),
+          "Vida útil estimada restante: 100 %", "Reserva NVMe: 8 %", "Aviso de reserva:")),
         ({"endurance_used": {"current_percent": 108}},
          ("Horas de uso: no informado", "Temperatura: no informada", "108 % consumido", "Aviso de desgaste:")),
         ({"power_on_time": {"hours": True}, "temperature": {"current": None},
@@ -166,6 +166,18 @@ def verify_scripts(bash):
 
     usage = runpy.run_path(str(smart))["describe_usage"]
     ata = {"device": {"protocol": "ATA"}}
+    vendor = {"in_smartctl_database": True, "ata_smart_attributes": {"table": [
+        {"id": 202, "name": "Percent_Lifetime_Remain", "value": 84, "raw": {"value": 16}},
+    ]}}
+    assert "16 % consumido" in usage(ata | vendor, "/dev/test")
+    assert "84 % (atributo ATA normalizado" in usage(ata | vendor, "/dev/test")
+    assert "Desgaste estimado del SSD: no informado" in usage(
+        ata | vendor | {"in_smartctl_database": False}, "/dev/test")
+    reported = {"ata_device_statistics": {"pages": [{"number": 7, "table": [
+        {"offset": 8, "value": 84, "flags": {"valid": True}},
+    ]}]}}
+    assert "16 % (estadística ATA" in usage(ata | reported, "/dev/test")
+    assert "las dos lecturas difieren" in usage(ata | reported | vendor, "/dev/test").lower()
     response = {"ata_device_statistics": {"pages": [{"number": 7, "table": [
         {"offset": 8, "value": 27, "flags": {"valid": True}}
     ]}]}}
@@ -400,11 +412,13 @@ def verify_fan_sensors():
             (smc / "temp2_input").write_text("9000", encoding="ascii")
             (smc / "temp3_label").write_text("TH1O", encoding="ascii")
             (smc / "temp3_input").write_text("9000", encoding="ascii")
-            fallback_2011 = select(root, smc, disk)
-            assert [name for name, _, _ in fallback_2011] == [
-                "CPU Intel (Core 0)", "Placa iMac (Tm0P)", "SSD SMART (/dev/sda)"]
-            check(fallback_2011)
-            assert reads == ["/dev/sda", "/dev/sda"]
+            for model in ("iMac12,1", "iMac12,2"):
+                (dmi / "product_name").write_text(model, encoding="ascii")
+                fallback_2011 = select(root, smc, disk)
+                assert [name for name, _, _ in fallback_2011] == [
+                    "CPU Intel (Core 0)", "Placa iMac (Tm0P)", "SSD SMART (/dev/sda)"]
+                check(fallback_2011)
+            assert reads == ["/dev/sda"] * 3
 
         (smc / "temp2_input").write_text("8000", encoding="ascii")
         for unavailable, expected in ((smc / "temp1_input", "placa iMac"),
@@ -418,7 +432,7 @@ def verify_fan_sensors():
             else:
                 raise AssertionError("Missing thermal source was accepted.")
             unavailable.write_text(value, encoding="ascii")
-    print("Sensores HDD: coretemp, bahía, alternativa SMART más placa (iMac11,2 e iMac12,1) y pérdida de lecturas comprobados.")
+    print("Sensores HDD: coretemp, bahía, alternativa SMART más placa (iMac11,2, iMac12,1 e iMac12,2) y pérdida de lecturas comprobados.")
 
 
 def verify_connectivity():
@@ -471,6 +485,13 @@ apt-get() {
     [[ $* != *libreoffice-calc* ]] || return 98
     case $scenario in
         installed) return 97 ;;
+        heif)
+            if [[ $7 == libheif-examples ]]; then
+                printf '%s\n' 'Inst libheif-examples (2 stable [amd64])' 'Conf heif-gdk-pixbuf (2 stable [amd64])'
+            else
+                [[ $* != *libheif-examples* ]] || return 96
+                printf '%s\n' 'Inst vlc (2 stable [amd64])' 'Conf vlc (2 stable [amd64])'
+            fi ;;
         upgrade) printf '%s\n' 'Inst old-dep [1] (2 stable [amd64])' ;;
         *) printf '%s\n' 'Inst dependency (1 stable [amd64])' 'Inst libreoffice-writer (1 stable [amd64])' ;;
     esac
@@ -482,6 +503,7 @@ preview_modules "$@"
         ("ok", ["office"], 0, ("Ya instalados: libreoffice-calc", "Instalación prevista con dependencias: dependency")),
         ("missing", ["office"], 20, ("Sin candidato en la caché actual: libreoffice-l10n-es",)),
         ("upgrade", ["office"], 20, ("La simulación requiere cambios en paquetes existentes",)),
+        ("heif", ["media"], 20, ("Instalación prevista con dependencias: vlc", "HEIF omitido:")),
         ("installed", ["office"], 0, ("La simulación no requiere instalar paquetes nuevos.",)),
         ("installed", ["system"], 0, ("La selección solo solicita actualizar los índices de APT.",)),
         ("ok", ["unknown"], 64, ()),
