@@ -1,0 +1,40 @@
+name: Publicar instalador
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Compilar y verificar
+        run: |
+          version="$(python3 -c 'from build import PAYLOAD, file_bytes, package_version; print(package_version(file_bytes(PAYLOAD / "DEBIAN/control").decode("utf-8")))')"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::La etiqueta debe coincidir con la versión estable del paquete (vX.Y.Z)."
+            exit 1
+          fi
+
+          python3 build.py
+          python3 verify.py
+          cp "dist/integraops-setup_${version}_all.deb" dist/integraops-setup_all.deb
+          python3 -m zipfile -c dist/integraops-setup_instalador.zip dist/integraops-setup_all.deb README.md
+          python3 -m zipfile -t dist/integraops-setup_instalador.zip
+
+      - name: Publicar archivos en GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest --generate-notes \
+            --title "IntegraOps Setup ${GITHUB_REF_NAME#v}" \
+            dist/integraops-setup_all.deb dist/integraops-setup_instalador.zip

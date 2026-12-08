@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
 
-from build import EXECUTABLES, MAINTAINER_SCRIPTS, PAYLOAD, ROOT, file_bytes
+from build import EXECUTABLES, MAINTAINER_SCRIPTS, PAYLOAD, ROOT, file_bytes, package_version
 
 
 BASE = PAYLOAD / "usr/lib/integraops-setup"
@@ -496,7 +496,8 @@ preview_modules "$@"
 
 
 if __name__ == "__main__":
-    deb = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "dist/integraops-setup_1.7.2_all.deb"
+    version = package_version(file_bytes(PAYLOAD / "DEBIAN/control").decode("utf-8"))
+    deb = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "dist" / f"integraops-setup_{version}_all.deb"
     bash = sys.argv[2] if len(sys.argv) > 2 else "bash"
     verify_package(deb)
     verify_scripts(bash)

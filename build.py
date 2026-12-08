@@ -26,6 +26,10 @@ def file_bytes(path):
     return path.read_bytes().replace(b"\r\n", b"\n")
 
 
+def package_version(control):
+    return re.search(r"^Version: ([-.\w]+)$", control, re.MULTILINE).group(1)
+
+
 def tar_gz(files, directories=()):
     raw = BytesIO()
     with tarfile.open(fileobj=raw, mode="w", format=tarfile.USTAR_FORMAT) as archive:
@@ -65,7 +69,7 @@ def main():
     control = file_bytes(PAYLOAD / "DEBIAN/control").decode("utf-8")
     size = sum((len(data) + 1023) // 1024 for data, _ in files.values())
     control = control.replace("Description: ", f"Installed-Size: {size}\nDescription: ", 1)
-    version = re.search(r"^Version: ([-.\w]+)$", control, re.MULTILINE).group(1)
+    version = package_version(control)
     sums = "".join(f"{md5(data, usedforsecurity=False).hexdigest()}  {name}\n"
                    for name, (data, _) in sorted(files.items()))
     controls = {"control": (control.encode("utf-8"), 0o644), "md5sums": (sums.encode(), 0o644)}

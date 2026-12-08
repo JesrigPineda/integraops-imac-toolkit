@@ -1,27 +1,16 @@
-# IntegraOps Setup 1.7.2
+# IntegraOps Setup
+
+[![Versión estable](https://img.shields.io/github/v/release/JesrigPineda/integraops-imac-toolkit?label=versi%C3%B3n)](https://github.com/JesrigPineda/integraops-imac-toolkit/releases/latest)
 
 Asistente gráfico en español para diagnosticar y preparar iMac Intel con Ubuntu LTS 22.04, 24.04 o 26.04 y Linux Mint 21.x o 22.x basado en Ubuntu.
 
-## Compilación
-
-Requiere Python 3.10 o posterior y Bash para la verificación. Desde la raíz del repositorio:
-
-```bash
-python3 build.py
-python3 verify.py
-```
-
-El paquete `.deb` y el ZIP de código fuente se generan en `dist/`.
-
 ## Instalación
 
-Desde la carpeta que contiene el paquete:
+1. [Descarga el instalador de la última versión (.deb)](https://github.com/JesrigPineda/integraops-imac-toolkit/releases/latest/download/integraops-setup_all.deb).
+2. Abre el archivo con doble clic y elige **Instalar paquete**.
+3. Abre **IntegraOps Setup** desde el menú de aplicaciones.
 
-```bash
-sudo apt install ./integraops-setup_1.7.2_all.deb
-```
-
-Abre **IntegraOps Setup** desde el menú de aplicaciones. Las operaciones administrativas requieren una sesión gráfica local con Polkit.
+También está disponible el [instalador en ZIP](https://github.com/JesrigPineda/integraops-imac-toolkit/releases/latest/download/integraops-setup_instalador.zip). Las operaciones administrativas requieren una sesión gráfica local con Polkit.
 
 ## Uso
 
@@ -40,6 +29,17 @@ Para instalar WhiteSur, elige la variante clara u oscura en **Tema** y pulsa **I
 ### Ventilador HDD
 
 El perfil manual requiere un único SSD SATA interno en la bahía original, un ventilador HDD identificable y lecturas térmicas válidas. En **Ventilador HDD**, ajusta el porcentaje y pulsa **Guardar y aplicar**. Usa **Volver a automático** para detener el perfil y desactivar su arranque.
+
+## Compilación
+
+Requiere Python 3.10 o posterior y Bash para la verificación. Ejecuta estos comandos desde la raíz del repositorio.
+
+```bash
+python3 build.py
+python3 verify.py
+```
+
+El paquete y el código fuente quedan en `dist/`. GitHub Actions publica los instaladores al subir una etiqueta `vX.Y.Z` que coincida con la versión del paquete.
 
 ## Licencia
 
