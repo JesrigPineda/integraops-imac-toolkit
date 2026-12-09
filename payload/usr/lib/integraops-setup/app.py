@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from thermal_report import rpm_target
 from xfce_dialog import DesktopProfileDialog
 import cinnamon_profile
+from office_shortcuts import create_shortcuts
 
 BASE = Path("/usr/lib/integraops-setup")
 PKEXEC = "/usr/bin/pkexec"
@@ -59,12 +60,13 @@ PROFILE_DETAILS = {
     "Personalizado": "Elige las comprobaciones y los paquetes que necesitas.",
 }
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-INK = "#173339"
-MUTED = "#526b70"
-PAPER = "#edf3f2"
+INK = "#18252e"
+MUTED = "#4d606d"
+PAPER = "#f3f6f8"
 SURFACE = "#ffffff"
-HEADER = "#12343b"
-LINE = "#cadbd8"
+HEADER = SURFACE
+LINE = "#d6e0e6"
+TINT = "#e3f2ef"
 TEAL = "#086a57"
 ALERT = "#9b3220"
 RESULT_LINES = {
@@ -196,26 +198,31 @@ class SetupApp:
                         font=(family, 11, "bold"))
         style.configure("Surface.TCheckbutton", background=SURFACE)
         style.map("Surface.TCheckbutton", background=[("active", PAPER)])
-        style.configure("Header.TMenubutton", background=HEADER, foreground="white",
-                        arrowcolor="white", bordercolor="#477078", padding=(11, 6))
-        style.map("Header.TMenubutton", background=[("active", "#27515a"), ("pressed", "#27515a")])
+        style.configure("Header.TMenubutton", background=PAPER, foreground=INK,
+                        arrowcolor=MUTED, bordercolor=LINE, lightcolor=PAPER,
+                        darkcolor=PAPER, padding=(12, 7))
+        style.map("Header.TMenubutton", background=[("active", TINT), ("pressed", LINE)])
         style.configure("TCombobox", padding=5)
         style.map("TCombobox", fieldbackground=[("readonly", SURFACE)])
-        style.configure("Review.TFrame", background="#e9f4f0")
-        style.configure("Review.TLabel", background="#e9f4f0", foreground=INK,
+        style.configure("Review.TFrame", background=TINT)
+        style.configure("Review.TLabel", background=TINT, foreground=INK,
                         font=(family, 10, "bold"))
-        style.configure("Review.TCheckbutton", background="#e9f4f0")
-        style.configure("TButton", padding=(10, 6), background=SURFACE, foreground=INK, bordercolor=LINE)
+        style.configure("Review.TCheckbutton", background=TINT)
+        style.configure("TButton", padding=(12, 8), background=SURFACE, foreground=INK,
+                        bordercolor=LINE, lightcolor=SURFACE, darkcolor=SURFACE)
         style.map("TButton", background=[("pressed", LINE), ("active", PAPER)])
-        style.configure("Primary.TButton", background=TEAL, foreground="white", padding=(14, 7))
+        style.configure("Primary.TButton", background=TEAL, foreground="white", padding=(16, 9),
+                        bordercolor=TEAL, lightcolor=TEAL, darkcolor=TEAL, font=(family, 10, "bold"))
         style.map("Primary.TButton", background=[("disabled", "#637b76"), ("active", "#075444")])
         style.configure("TMenubutton", background=SURFACE, foreground=INK, bordercolor=LINE)
-        style.configure("TNotebook", background=PAPER, bordercolor=LINE, tabmargins=(0, 0, 0, 0))
-        style.configure("TNotebook.Tab", padding=(14, 8), foreground=MUTED, background=PAPER)
-        style.map("TNotebook.Tab", background=[("selected", SURFACE)], foreground=[("selected", INK)])
+        style.configure("TNotebook", background=PAPER, bordercolor=LINE, tabmargins=(0, 0, 0, 4))
+        style.configure("TNotebook.Tab", padding=(14, 8), foreground=MUTED, background=PAPER,
+                        bordercolor=PAPER, lightcolor=PAPER, darkcolor=PAPER)
+        style.map("TNotebook.Tab", background=[("selected", TINT), ("active", SURFACE)],
+                  foreground=[("selected", INK)], expand=[("selected", (0, 0, 0, 0))])
         style.configure("Horizontal.TProgressbar", background=TEAL, troughcolor=LINE, thickness=5)
 
-        header = tk.Frame(root, bg=HEADER, padx=22, pady=15)
+        header = tk.Frame(root, bg=HEADER, padx=24, pady=16)
         header.pack(fill="x")
         tools_button = ttk.Menubutton(header, text="Herramientas", style="Header.TMenubutton")
         tools_button.pack(side="right")
@@ -224,23 +231,26 @@ class SetupApp:
                                     command=self.show_desktop)
         self.tools_menu.add_command(label="Ventilador HDD", command=self.show_fan)
         self.tools_menu.add_command(label="Soporte remoto", command=self.show_remote)
+        self.tools_menu.add_command(label="Accesos directos de oficina", command=self.office_shortcuts)
         self.tools_menu.add_separator()
         self.tools_menu.add_command(label="Guía rápida", command=self.help)
         tools_button.configure(menu=self.tools_menu)
-        tk.Label(header, text="IntegraOps Setup", bg=HEADER, fg="white", padx=0,
-                 font=(family, 20, "bold")).pack(anchor="w")
+        tk.Label(header, text="IntegraOps Setup", bg=HEADER, fg=INK, padx=0,
+                 font=(family, 21, "bold")).pack(anchor="w")
         tk.Label(header, text="Preparación y diagnóstico del equipo", padx=0,
-                 bg=HEADER, fg="#bfddd8").pack(anchor="w")
+                 bg=HEADER, fg=MUTED).pack(anchor="w", pady=(2, 0))
+        tk.Frame(root, bg=LINE, height=1).pack(fill="x")
 
         body = ttk.Frame(root, padding=(20, 16, 20, 12))
         body.pack(fill="both", expand=True)
         body.rowconfigure(0, weight=1)
         body.columnconfigure(1, weight=1)
-        sidebar = ttk.Frame(body, padding=12, style="Surface.TFrame")
+        sidebar = tk.Frame(body, bg=SURFACE, padx=16, pady=15,
+                           highlightthickness=1, highlightbackground=LINE)
         sidebar.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
         sidebar.columnconfigure(0, weight=1)
-        sidebar.rowconfigure(3, weight=1)
-        ttk.Label(sidebar, text="Perfil de preparación", style="SurfaceHeading.TLabel").grid(row=0, sticky="w")
+        sidebar.rowconfigure(4, weight=1)
+        ttk.Label(sidebar, text="Perfil", style="SurfaceHeading.TLabel").grid(row=0, sticky="w")
         self.profile = tk.StringVar(root, "Solo diagnóstico")
         self.profile_picker = ttk.Combobox(sidebar, textvariable=self.profile, state="readonly",
                                            values=(*PROFILES, "Personalizado"), width=25)
@@ -252,14 +262,21 @@ class SetupApp:
         ttk.Label(sidebar, textvariable=self.profile_detail, style="SurfaceMuted.TLabel",
                   justify="left", wraplength=sidebar_width - 14).grid(
                       row=2, columnspan=2, sticky="w", pady=(6, 9))
-        selection = tk.Canvas(sidebar, width=sidebar_width, height=1, highlightthickness=0, bg=SURFACE)
-        selection.grid(row=3, column=0, sticky="nsew")
+        self.module_toggle = ttk.Button(sidebar, text="Personalizar módulos", command=self.toggle_modules)
+        self.module_toggle.grid(row=3, columnspan=2, sticky="ew", pady=(3, 8))
+        self.module_panel = ttk.Frame(sidebar, style="Surface.TFrame", width=sidebar_width)
+        self.module_panel.columnconfigure(0, weight=1)
+        self.module_panel.rowconfigure(0, weight=1)
+        self.module_panel.grid(row=4, columnspan=2, sticky="nsew")
+        self.module_panel.grid_remove()
+        selection = tk.Canvas(self.module_panel, width=sidebar_width, height=1, highlightthickness=0, bg=SURFACE)
+        selection.grid(row=0, column=0, sticky="nsew")
         picker = ttk.Frame(selection, style="Surface.TFrame")
         pane = selection.create_window((0, 0), anchor="nw", window=picker)
         selection.bind("<Configure>", lambda event: selection.itemconfigure(pane, width=event.width))
         picker.bind("<Configure>", lambda event: selection.configure(scrollregion=selection.bbox("all")))
-        picker_bar = ttk.Scrollbar(sidebar, command=selection.yview)
-        picker_bar.grid(row=3, column=1, sticky="ns")
+        picker_bar = ttk.Scrollbar(self.module_panel, command=selection.yview)
+        picker_bar.grid(row=0, column=1, sticky="ns")
         selection.configure(yscrollcommand=picker_bar.set)
         picker.configure(padding=(0, 0, 6, 0))
         for title, keys in (("Comprobaciones", DIAGNOSTIC), ("Cambios de paquetes", WRITES)):
@@ -306,18 +323,18 @@ class SetupApp:
             ("Todavía no hay un informe\n", "heading"),
             ("Inicia la revisión para ver el estado del equipo y los avisos de cada módulo.", "muted"),
         ])
-        ttk.Separator(root).pack(fill="x")
-        footer = ttk.Frame(root, padding=(20, 9, 20, 13))
+        tk.Frame(root, bg=LINE, height=1).pack(fill="x")
+        footer = ttk.Frame(root, padding=(20, 10, 20, 13), style="Surface.TFrame")
         footer.pack(fill="x")
         footer.columnconfigure(0, weight=1)
         self.status = tk.StringVar(root, "Listo para iniciar")
-        status_line = ttk.Label(footer, textvariable=self.status)
+        status_line = ttk.Label(footer, textvariable=self.status, style="SurfaceMuted.TLabel")
         status_line.grid(row=0, sticky="w", pady=(0, 5))
         footer.bind("<Configure>", lambda event: status_line.configure(wraplength=max(1, event.width - 40)))
         self.progress = ttk.Progressbar(footer, mode="determinate")
         self.progress.grid(row=1, sticky="ew", pady=(0, 9))
         self.progress.grid_remove()
-        controls = ttk.Frame(footer)
+        controls = ttk.Frame(footer, style="Surface.TFrame")
         controls.grid(row=2, sticky="ew")
         self.start_button = ttk.Button(controls, text="Iniciar diagnóstico",
                                        style="Primary.TButton", command=self.start)
@@ -328,11 +345,11 @@ class SetupApp:
                                          style="Primary.TButton", command=lambda: self.review_changes(True))
         self.skip_button = ttk.Button(controls, text="Continuar sin aplicar",
                                       command=lambda: self.review_changes(False))
-        self.save_button = ttk.Menubutton(controls, text="Exportar informe", state="disabled")
-        save_menu = tk.Menu(self.save_button, tearoff=False)
-        save_menu.add_command(label="Guardar resultados", command=lambda: self.save("resultados"))
-        save_menu.add_command(label="Guardar registro técnico", command=lambda: self.save("registro-tecnico"))
-        self.save_button.configure(menu=save_menu)
+        self.save_button = ttk.Menubutton(controls, text="Exportar informe")
+        self.save_menu = tk.Menu(self.save_button, tearoff=False)
+        self.save_menu.add_command(label="Guardar resultados", state="disabled", command=lambda: self.save("resultados"))
+        self.save_menu.add_command(label="Guardar registro técnico", command=lambda: self.save("registro-tecnico"))
+        self.save_button.configure(menu=self.save_menu)
         self.save_button.pack(side="left")
         self.render_plan()
         self.root.after(70, self.receive_events)
@@ -363,13 +380,25 @@ class SetupApp:
         if selection := PROFILES.get(self.profile.get()):
             for key, option in self.options.items():
                 option.set(key in selection)
+        elif not self.module_panel.winfo_manager():
+            self.toggle_modules()
         self.render_plan()
+        self.output_tabs.select(0)
+
+    def toggle_modules(self):
+        if self.module_panel.winfo_manager():
+            self.module_panel.grid_remove()
+            self.module_toggle.configure(text="Personalizar módulos")
+        else:
+            self.module_panel.grid()
+            self.module_toggle.configure(text="Ocultar módulos")
 
     def selection_changed(self):
         selected = set(self.chosen_modules())
         name = next((name for name, modules in PROFILES.items() if modules == selected), "Personalizado")
         self.profile.set(name)
         self.render_plan()
+        self.output_tabs.select(0)
 
     def render_plan(self):
         selected = self.chosen_modules()
@@ -432,6 +461,7 @@ class SetupApp:
             widget.delete("1.0", "end")
             widget.configure(state="disabled")
         self.has_output = True
+        self.save_menu.entryconfigure("Guardar resultados", state="normal")
 
     def start(self, *, diagnostics_only=False):
         if self.busy or self.fan_jobs:
@@ -687,9 +717,40 @@ class SetupApp:
             text = widget.get("1.0", "end-1c")
             if self.busy or self.fan_jobs:
                 text += "\n[El reporte se exportó antes de finalizar la ejecución.]\n"
+            if kind == "registro-tecnico":
+                text = self.technical_report(text)
             Path(path).write_text(text, encoding="utf-8")
         except OSError as error:
             messagebox.showerror("No se guardó el reporte", str(error), parent=self.root)
+
+    @staticmethod
+    def technical_report(log):
+        desktop = " ".join(os.environ.get("XDG_CURRENT_DESKTOP", "").split()) or "No detectado"
+        session = " ".join(os.environ.get("XDG_SESSION_TYPE", "").split()) or "No detectada"
+        return (
+            f"IntegraOps Setup {VERSION}\n"
+            f"Escritorio: {desktop}\nSesión: {session}\n\n"
+            "--- Observaciones para compartir (opcional) ---\n"
+            "Componente o aplicación (menú, panel, Nemo, ventanas, ventilador, SMART, APT):\n"
+            "Tema y escala de pantalla (si aplica):\n"
+            "Pasos para reproducir:\n"
+            "Qué esperabas ver o que ocurriera:\n"
+            "Qué ocurrió y si se repite:\n\n"
+            "--- Seguimiento y aprendizaje ---\n"
+            "Qué se probó y con qué resultado:\n"
+            "Qué resolvió el caso o qué falta confirmar:\n\n"
+            "--- Registro de la sesión ---\n"
+            f"{log.strip() or 'Todavía no hay operaciones registradas en esta sesión.'}\n"
+        )
+
+    def office_shortcuts(self):
+        title = "Accesos directos de oficina"
+        try:
+            outcomes = create_shortcuts(cinnamon=self.cinnamon)
+        except (OSError, ValueError) as error:
+            messagebox.showerror(title, str(error), parent=self.root)
+            return
+        messagebox.showinfo(title, "\n".join(outcomes), parent=self.root)
 
     def help(self):
         messagebox.showinfo("Guía rápida de verificación", HELP, parent=self.root)

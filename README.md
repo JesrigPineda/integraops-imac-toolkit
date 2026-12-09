@@ -20,6 +20,8 @@ También está disponible el [instalador en ZIP](https://github.com/JesrigPineda
 
 El menú **Herramientas** agrupa la apariencia del escritorio, Ventilador HDD, Soporte remoto y la guía rápida.
 
+Después de instalar LibreOffice, usa **Herramientas → Accesos directos de oficina** para poner Documentos, Hojas de cálculo y Presentaciones en el escritorio.
+
 El diagnóstico consulta SMART, el hardware, los controladores y la conectividad. Cuando SMART informa la resistencia del SSD, muestra el desgaste consumido y la vida útil estimada restante. Una alerta SMART bloquea los cambios de paquetes. La conversión HEIF se instala por separado para que un conflicto no detenga la instalación de los demás paquetes multimedia.
 
 ### Escritorio Cinnamon
