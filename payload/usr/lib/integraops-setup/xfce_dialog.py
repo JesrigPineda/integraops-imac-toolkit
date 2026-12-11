@@ -18,9 +18,10 @@ WHITESUR_OPTIONS = {
 
 
 class DesktopProfileDialog(tk.Toplevel):
-    def __init__(self, parent, *, cinnamon=False):
+    def __init__(self, parent, *, cinnamon=False, on_result=None):
         super().__init__(parent)
         self.cinnamon = cinnamon
+        self.on_result = on_result
         self.backend = cinnamon_profile if cinnamon else xfce_profile
         self.desktop = "Cinnamon" if cinnamon else "XFCE"
         self.title(f"Escritorio {self.desktop}")
@@ -89,7 +90,7 @@ class DesktopProfileDialog(tk.Toplevel):
         can_restore = not self.working and self.backend.backup_exists()
         self.restore_button.state(["!disabled" if can_restore else "disabled"])
 
-    def run(self, operation, completed, status):
+    def run(self, operation, completed, status, *, report_result=False):
         result = Queue()
         self.working = True
         self.details.set(status)
@@ -103,19 +104,21 @@ class DesktopProfileDialog(tk.Toplevel):
                 result.put((None, message.strip()))
 
         Thread(target=work, daemon=True).start()
-        self.after(60, self.poll, result, completed)
+        self.after(60, self.poll, result, completed, report_result)
 
-    def poll(self, result, completed):
+    def poll(self, result, completed, report_result):
         try:
             value, error = result.get_nowait()
         except Empty:
-            self.after(60, self.poll, result, completed)
+            self.after(60, self.poll, result, completed, report_result)
             return
         self.working = False
         if error:
-            self.details.set(error)
+            self.details.set(f"No se completó el cambio de escritorio. {error}" if report_result else error)
         else:
             completed(value)
+        if report_result and self.on_result:
+            self.on_result(self.desktop, self.details.get(), bool(error))
         self.update_controls()
 
     def refresh(self):
@@ -217,17 +220,21 @@ class DesktopProfileDialog(tk.Toplevel):
             if installed is not None:
                 self.show_themes(installed, theme)
             self.update_apply_label()
-            self.details.set("Perfil aplicado. Puedes restaurar los ajustes anteriores.")
+            message = f"Perfil aplicado. Tema: {theme}." if theme else "Perfil de escritorio aplicado."
+            if icons:
+                message += " Se aplicaron los iconos WhiteSur."
+            self.details.set(message + " Puedes volver a los ajustes anteriores con Restaurar ajustes.")
 
         self.run(apply_profile, applied,
-                 "Instalando WhiteSur…" if download or download_icons else "Aplicando el perfil…")
+                 "Instalando WhiteSur…" if download or download_icons else "Aplicando el perfil…",
+                 report_result=True)
 
     def restore(self):
         if messagebox.askokcancel(f"Restaurar escritorio {self.desktop}",
                                   "Se restaurarán los ajustes respaldados por IntegraOps.", parent=self):
             self.run(self.backend.restore,
                      lambda _: self.details.set("Se restauraron los ajustes anteriores."),
-                     "Restaurando los ajustes…")
+                     "Restaurando los ajustes…", report_result=True)
 
     def close(self):
         if not self.working:

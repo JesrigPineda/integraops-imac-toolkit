@@ -117,17 +117,42 @@ def endurance_indicator(data, device, read_ata_details):
     return None, "", None
 
 
-def describe_usage(data, device, read_ata_details=False):
+def remaining_time(hours, wear):
+    if wear >= 100:
+        return "Tiempo estimado del SSD: el indicador ya alcanzó el límite de desgaste."
+    if not hours or not wear:
+        return "Tiempo estimado del SSD: faltan horas de uso o un desgaste medible para calcularlo."
+    estimate = hours * (100 - wear) // wear
+    if estimate == 0:
+        return "Tiempo estimado del SSD: los datos son demasiado bajos para una proyección útil."
+    rounded = round(estimate, -max(0, len(str(estimate)) - 1))
+    duration = f"{rounded:,}".replace(",", " ")
+    return (f"Tiempo estimado del SSD: unas {duration} h más de uso al mismo ritmo de desgaste. "
+            "Es una proyección hasta el límite de desgaste. El disco podría fallar antes.")
+
+
+def describe_usage(data, device, read_ata_details=False, disk_kind=""):
     nvme = data.get("nvme_smart_health_information_log", {})
     hours = integer(data.get("power_on_time", {}).get("hours"), nvme.get("power_on_hours"))
     temperature = integer(data.get("temperature", {}).get("current"),
                           nvme.get("temperature"), minimum=-273)
     wear, source, alternate_remaining = endurance_indicator(data, device, read_ata_details)
+    if not disk_kind and (wear is not None or data.get("rotation_rate") == 0 or nvme):
+        disk_kind = "SSD"
+    if not disk_kind and integer(data.get("rotation_rate"), minimum=1) is not None:
+        disk_kind = "HDD"
+    if disk_kind == "HDD":
+        wear = None
 
     usage = f"{hours} h" if hours is not None else "no informado"
     degrees = f"{temperature} °C" if temperature is not None else "no informada"
     endurance = f"{wear} % consumido" if wear is not None else "no informado"
-    lines = [f"Horas de uso: {usage} · Temperatura: {degrees} · Desgaste estimado del SSD: {endurance}."]
+    line = f"Horas de uso: {usage} · Temperatura: {degrees}"
+    if disk_kind != "HDD":
+        line += f" · Desgaste estimado del SSD: {endurance}"
+    lines = [line + "."]
+    if disk_kind:
+        lines.append(f"Tipo de disco: {disk_kind}.")
     model = data.get("model_name")
     if isinstance(model, str) and model.strip():
         lines.append(f"Modelo del disco: {' '.join(model.split())}.")
@@ -138,8 +163,14 @@ def describe_usage(data, device, read_ata_details=False):
                 f"Aviso de desgaste: la estadística ATA equivale a {remaining} % restante, "
                 f"pero el atributo del fabricante indica {alternate_remaining} %. Las dos lecturas difieren."
             )
+            lines.append("Tiempo estimado del SSD: no calculable porque los indicadores discrepan.")
         else:
             lines.append(f"Vida útil estimada restante: {remaining} % ({source}).")
+            lines.append(remaining_time(hours, wear))
+    elif disk_kind == "SSD":
+        lines.append("Tiempo estimado del SSD: el disco no informó un indicador de desgaste utilizable.")
+    elif disk_kind == "HDD":
+        lines.append("Vida útil del HDD: SMART puede detectar fallos, pero las horas y los ciclos no indican cuánto durará.")
     cycles = integer(data.get("power_cycle_count"), nvme.get("power_cycles"))
     if cycles is not None:
         lines.append(f"Ciclos de encendido: {cycles}.")
@@ -168,7 +199,8 @@ if __name__ == "__main__":
     print(f"{device}: {message}")
     read_ata_details = status == 0 and "--ata-details" in sys.argv[2:]
     try:
-        print("  " + describe_usage(data, device, read_ata_details))
+        disk_kind = "SSD" if "--ssd" in sys.argv[2:] else "HDD" if "--hdd" in sys.argv[2:] else ""
+        print("  " + describe_usage(data, device, read_ata_details, disk_kind))
     except (TypeError, AttributeError):
         print("  Datos de uso no interpretables.")
     if status == 0 and "--history" in sys.argv[2:]:

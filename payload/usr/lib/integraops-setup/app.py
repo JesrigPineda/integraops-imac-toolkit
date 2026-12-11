@@ -71,6 +71,7 @@ TEAL = "#086a57"
 ALERT = "#9b3220"
 RESULT_LINES = {
     "hardware": ("Sistema:", "Escritorio:", "product_name:", "Model name:", "Discos en bus interno:",
+                 "RAM:", "RAM (", "Vida útil de la RAM:", "Vida útil de CPU y placa:",
                  "El ventilador HDD está", "El controlador applesmc no expone",
                  "La etiqueta del ventilador HDD no se pudo identificar"),
     "drivers": ("Consulta Controladores adicionales",),
@@ -99,6 +100,24 @@ ISSUE_LINES = (
     "Aviso de desgaste:", "Aviso de reserva:", "HEIF omitido:",
     "La simulación requiere cambios en paquetes existentes.",
 )
+
+STEP_GUIDANCE = {
+    "smart": "Confirma que los discos estén conectados y despiertos; vuelve a ejecutar el diagnóstico.",
+    "hardware": "Revisa en el registro qué lectura de hardware faltó.",
+    "drivers": "Comprueba qué dispositivo aparece sin controlador antes de instalar uno.",
+    "connectivity": "Comprueba que Wi-Fi y Bluetooth estén activados y vuelve a probar la conexión.",
+    "preview": "Comprueba la conexión a Internet y los avisos sobre paquetes sin candidato.",
+    "apply": "Revisa el aviso de APT: puede faltar conexión, autorización o alguna dependencia.",
+    "system": "Si quedan paquetes pendientes, revísalos en el Gestor de actualizaciones.",
+    "phones": "Conecta el dispositivo desbloqueado por USB y acepta la solicitud de confianza.",
+    "printing": "Comprueba que la impresora o el escáner estén conectados y encendidos.",
+    "media": "Revisa qué paquetes faltan; VLC y el conversor HEIF se instalan por separado.",
+    "office": "Revisa si falta Writer, Calc o Impress y vuelve a ejecutar el perfil Oficina.",
+    "games": "Revisa en el informe qué juegos aparecen pendientes de instalar.",
+    "remote": "Si faltan los componentes de acceso remoto, revisa la instalación del módulo.",
+    "optimize": "Revisa el espacio disponible, la memoria y los avisos de esta sección.",
+    "validate": "Comprueba con los dispositivos conectados las pruebas señaladas como pendientes.",
+}
 
 HELP = """iPhone o iPad
 Conecta un cable de datos, desbloquea el dispositivo y pulsa Confiar.
@@ -130,11 +149,14 @@ def important_output(key, line):
                 "ALERTA SMART", "SMART incompleto", "consulta SMART agotada", "consulta SMART interrumpida")))):
         return text, "alert"
     if key == "smart" and ("SMART sin alertas" in text or text.startswith(
-            ("Horas de uso:", "Modelo del disco:", "Vida útil estimada restante:",
+            ("Horas de uso:", "Modelo del disco:", "Tipo de disco:", "Vida útil estimada restante:",
+             "Tiempo estimado del SSD:", "Vida útil del HDD:",
              "Ciclos de encendido:", "Reserva NVMe:", "Historial SMART:"))):
         return text, ""
     if key == "hardware" and re.match(r"fan[0-9]+ \((?:HDD|hard drive|hard disk)\b", text, re.I):
         return "Ventilador HDD:" + text.partition(":")[2], ""
+    if key == "fan" and text.startswith("Ventilador HDD: perfil aplicado"):
+        return text.partition(" Sensores supervisados:")[0], ""
     if text.startswith(RESULT_LINES.get(key, ())):
         if text.startswith("product_name:"):
             text = "Modelo:" + text.partition(":")[2]
@@ -631,10 +653,11 @@ class SetupApp:
                 elif event[0] == "remote-done" and event[1] is self.remote_process:
                     self.end_remote(event[2])
                 elif event[0] == "fan-line":
-                    self.fan_status.set(event[1].strip())
                     self.append(event[1])
                     if important := important_output("fan", event[1]):
                         text, tag = important
+                        self.fan_last_notice = text
+                        self.fan_status.set(text)
                         self.write_output(self.summary, [(text + "\n", tag)])
                 elif event[0] == "fan-done":
                     self.fan_finished(event[1], event[2])
@@ -666,6 +689,12 @@ class SetupApp:
             result = f"Interrumpido o con error ({code})"
         self.results.append((label, result))
         message = f"Resultado: {result}.\n"
+        if code == 10 and key == "smart":
+            message += "Prioriza el respaldo de los archivos y revisa el disco antes de aplicar cambios.\n"
+        elif code in (126, 127) and key in {"smart", "apply"}:
+            message += "Si deseas reintentar, acepta la solicitud de autorización del sistema.\n"
+        elif code not in (None, 0) and key in STEP_GUIDANCE:
+            message += f"Qué revisar: {STEP_GUIDANCE[key]}\n"
         self.append(message, message, "" if code == 0 else "alert")
         self.done += 1
         self.progress.configure(value=self.done)
@@ -719,15 +748,16 @@ class SetupApp:
             if self.busy or self.fan_jobs:
                 text += "\n[El reporte se exportó antes de finalizar la ejecución.]\n"
             if kind == "registro-tecnico":
-                text = self.technical_report(text)
+                text = self.technical_report(text, self.summary.get("1.0", "end-1c") if self.has_output else "")
             Path(path).write_text(text, encoding="utf-8")
         except OSError as error:
             messagebox.showerror("No se guardó el reporte", str(error), parent=self.root)
 
     @staticmethod
-    def technical_report(log):
+    def technical_report(log, summary=""):
         desktop = " ".join(os.environ.get("XDG_CURRENT_DESKTOP", "").split()) or "No detectado"
         session = " ".join(os.environ.get("XDG_SESSION_TYPE", "").split()) or "No detectada"
+        overview = f"--- Resultados y próximos pasos ---\n{summary.strip()}\n\n" if summary.strip() else ""
         return (
             f"IntegraOps Setup {VERSION}\n"
             f"Escritorio: {desktop}\nSesión: {session}\n\n"
@@ -740,6 +770,7 @@ class SetupApp:
             "--- Seguimiento y aprendizaje ---\n"
             "Qué se probó y con qué resultado:\n"
             "Qué resolvió el caso o qué falta confirmar:\n\n"
+            f"{overview}"
             "--- Registro de la sesión ---\n"
             f"{log.strip() or 'Todavía no hay operaciones registradas en esta sesión.'}\n"
         )
@@ -760,7 +791,14 @@ class SetupApp:
         if self.desktop_dialog is not None and self.desktop_dialog.winfo_exists():
             self.desktop_dialog.lift()
         else:
-            self.desktop_dialog = DesktopProfileDialog(self.root, cinnamon=self.cinnamon)
+            self.desktop_dialog = DesktopProfileDialog(
+                self.root, cinnamon=self.cinnamon, on_result=self.report_desktop_result)
+
+    def report_desktop_result(self, desktop, message, failed):
+        if not self.has_output:
+            self.reset_output()
+        line = f"\nEscritorio {desktop}: {message}\n"
+        self.append(line, line, "alert" if failed else "")
 
     def show_fan(self):
         if self.fan_dialog is not None:
@@ -897,6 +935,7 @@ class SetupApp:
         label = "Aplicar perfil del ventilador HDD" if action == "save" else "Volver a automático"
         self.append(f"\n--- {label} ---\n", f"\n{label}\n", "heading")
         self.fan_jobs.add(action)
+        self.fan_last_notice = ""
         self.fan_slider.configure(state="disabled")
         self.fan_boot_check.state(["disabled"])
         self.fan_apply.state(["disabled"])
@@ -924,11 +963,14 @@ class SetupApp:
     def fan_finished(self, action, code):
         self.fan_jobs.discard(action)
         if code == 0:
-            message = "Perfil guardado y aplicado." if action == "save" else "Control manual desactivado."
+            message = "El ventilador volvió a modo automático."
+            if action == "save":
+                message = self.fan_last_notice or "Perfil guardado y aplicado."
         elif code in (126, 127):
             message = "Autorización cancelada o no disponible."
         else:
-            message = "Operación detenida. Consulta el registro técnico para ver el motivo."
+            reason = self.fan_last_notice or "Consulta el registro técnico para ver el motivo."
+            message = f"No se pudo completar el cambio. {reason}"
         self.fan_status.set(message)
         self.append(f"Resultado: {message}\n", message + "\n", "" if code == 0 else "alert")
         if not self.fan_jobs:

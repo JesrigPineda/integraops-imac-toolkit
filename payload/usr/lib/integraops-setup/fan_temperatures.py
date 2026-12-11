@@ -93,8 +93,14 @@ def temperature_limits(sysfs, directory, disk):
 
 
 def check_temperatures(sources):
+    readings = {}
     for label, read, limit in sources:
         value = read()
         if value is None or value < 10000 or value >= limit:
             detail = "sin lectura válida" if value is None or value < 10000 else f"{value / 1000:g} °C"
             raise RuntimeError(f"Control manual detenido por temperatura de {label} ({detail}).")
+        group = label.split(" (", 1)[0]
+        if group.startswith("CPU"):
+            group = "CPU máxima"
+        readings[group] = max(readings.get(group, 0), value)
+    return readings

@@ -20,7 +20,12 @@ smart_disks() {
         else
             rc=0
             args=("$device" --history)
-            if [[ $mode == report && $rotation == 0 ]]; then args+=(--ata-details); fi
+            if [[ $rotation == 0 ]]; then
+                args+=(--ssd)
+                if [[ $mode == report ]]; then args+=(--ata-details); fi
+            elif [[ $rotation == 1 ]]; then
+                args+=(--hdd)
+            fi
             /usr/bin/python3 -I "$BASE/smart-result.py" "${args[@]}" <<< "$data" || rc=$?
         fi
         case $rc in

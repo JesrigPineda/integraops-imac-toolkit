@@ -180,6 +180,12 @@ def verify_scripts(bash):
     ]}]}}
     assert "16 % (estadística ATA" in usage(ata | reported, "/dev/test")
     assert "las dos lecturas difieren" in usage(ata | reported | vendor, "/dev/test").lower()
+    sample = {"power_on_time": {"hours": 1000}, "endurance_used": {"current_percent": 20}}
+    assert "4 000 h más de uso" in usage(sample, "/dev/test", disk_kind="SSD")
+    hdd = usage({"power_on_time": {"hours": 1000}}, "/dev/test", disk_kind="HDD")
+    assert "Vida útil del HDD" in hdd and "Desgaste estimado del SSD" not in hdd
+    conflict = usage(ata | reported | vendor | sample | {"endurance_used": {}}, "/dev/test")
+    assert "no calculable porque los indicadores discrepan" in conflict and "h más de uso" not in conflict
     response = {"ata_device_statistics": {"pages": [{"number": 7, "table": [
         {"offset": 8, "value": 27, "flags": {"valid": True}}
     ]}]}}

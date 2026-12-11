@@ -11,6 +11,22 @@ probe() {
     fi
 }
 
+memory_health() {
+    local controller corrected uncorrected seen=0
+    for controller in /sys/devices/system/edac/mc/mc[0-9]*; do
+        [[ -r $controller/ce_count && -r $controller/ue_count ]] || continue
+        read -r corrected < "$controller/ce_count" || continue
+        read -r uncorrected < "$controller/ue_count" || continue
+        [[ $corrected =~ ^[0-9]+$ && $uncorrected =~ ^[0-9]+$ ]] || continue
+        seen=1
+        printf 'RAM (%s): %s errores corregidos y %s no corregidos en los contadores disponibles.\n' "${controller##*/}" "$corrected" "$uncorrected"
+    done
+    if (( ! seen )); then
+        printf '%s\n' 'RAM: Linux no expone contadores de errores de memoria en este equipo.'
+    fi
+    printf '%s\n' 'Vida útil de la RAM: no hay un reloj fiable de desgaste. El informe revisa los registros disponibles; no ejecuta una prueba completa de memoria.'
+}
+
 hardware() {
     local key status=0
     if [[ -r /etc/os-release ]]; then
@@ -38,6 +54,8 @@ hardware() {
         status=20
     fi
     probe free -h || status=20
+    memory_health
+    printf '%s\n' 'Vida útil de CPU y placa: sin estimación de horas restantes. Las temperaturas indican el estado durante la comprobación.'
     probe lsblk -e 7 -o NAME,TYPE,SIZE,ROTA,TRAN,MODEL || status=20
     probe /usr/bin/python3 -I -u "$BASE/thermal_report.py" || status=20
     return "$status"
@@ -72,13 +90,17 @@ optimize() {
 
 pending_updates() {
     local output count
-    if ! output=$(LC_ALL=C timeout 30s apt-get -s --no-remove upgrade --with-new-pkgs 2>&1); then
-        printf '%s\n' "$output"
+    if ! output=$(LC_ALL=C timeout 30s apt list --upgradable 2>/dev/null); then
+        printf '%s\n' 'No se pudo comprobar si quedaron actualizaciones pendientes.'
         return 20
     fi
-    count=$(awk '/^Inst / {n++} END {print n+0}' <<< "$output")
+    count=$(awk '/^[^[:space:]\/]+\// {n++} END {print n+0}' <<< "$output")
     printf 'Actualizaciones que siguen disponibles: %s.\n' "$count"
-    awk '/^Inst / {print $2}' <<< "$output"
+    if (( count > 0 )); then
+        awk '/^[^[:space:]\/]+\// {print}' <<< "$output"
+        printf '%s\n' 'Revisa las actualizaciones pendientes en el gestor de tu distribución. APT puede aplazar paquetes o requerir una decisión sobre dependencias.'
+        return 20
+    fi
 }
 
 validate() {

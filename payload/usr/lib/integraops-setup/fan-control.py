@@ -122,7 +122,7 @@ def run_profile(percent, sysfs=SYSFS, state=STATE):
     target = rpm_target(percent, read_number(fan_file(fan, "min")) or 0,
                         read_number(fan_file(fan, "max")) or 0)
     temperatures = temperature_limits(sysfs, fan.parent, disk)
-    check_temperatures(temperatures)
+    readings = check_temperatures(temperatures)
     labels = ", ".join(label for label, _, _ in temperatures)
     require_automatic(manual)
     notify("STATUS=Validación térmica completada. Aplicando el perfil HDD.")
@@ -135,7 +135,9 @@ def run_profile(percent, sysfs=SYSFS, state=STATE):
         write_number(output, target)
         if read_number(manual) != 1 or read_number(output) != target:
             raise RuntimeError("El SMC no confirmó el objetivo de RPM.")
-        status = f"Ventilador HDD: {percent} % · objetivo {target} RPM. Supervisión: {labels}."
+        snapshot = ", ".join(f"{label}: {value / 1000:g} °C" for label, value in readings.items())
+        status = (f"Ventilador HDD: perfil aplicado al {percent} %, objetivo confirmado de {target} RPM. "
+                  f"Temperaturas al aplicar: {snapshot}. Sensores supervisados: {labels}.")
         notify(f"READY=1\nSTATUS={status}")
         print(status, flush=True)
         started = time.monotonic()
