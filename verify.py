@@ -125,7 +125,16 @@ def verify_scripts(bash):
                               input=f"VERSION 2\nAPT::Architecture=amd64\n\n{line}\n".encode(),
                               capture_output=True).returncode
         assert (code == 0) == expected, (line, code)
-    print("Sintaxis Bash/Python y protección de APT: 7 transacciones simuladas comprobadas.")
+    for line, expected in (
+        ("broadcom-sta-dkms 1.0 > - **REMOVE**", True),
+        ("broadcom-sta-common 1.0 > - **REMOVE**", False),
+        ("broadcom-sta-dkms 1.0 < 2.0 **CONFIGURE**", False),
+        ("network-manager 1.0 > - **REMOVE**", False),
+    ):
+        code = subprocess.run([bash, "-p", guard, "b43-repair", "broadcom-sta-dkms"], cwd=ROOT,
+                              input=f"VERSION 2\n\n{line}\n".encode(), capture_output=True).returncode
+        assert (code == 0) == expected, (line, code)
+    print("Sintaxis Bash/Python y protección de APT: instalación normal y retirada autorizada de STA comprobadas.")
 
     smart = BASE / "smart-result.py"
     fixtures = [
@@ -459,6 +468,11 @@ def verify_connectivity():
         (wifi / "soft").write_text("0", encoding="ascii")
         online = "\n".join(report(root, "wifi:connected\nethernet:connected\n", None))
         assert "Wi-Fi: conectado a una red." in online and "Bluetooth: Linux no detectó" in online
+        applets = "['panel1:right:2:network@cinnamon.org:5']"
+        configured = "\n".join(report(root, "wifi:disconnected\n", None, cinnamon=True, applets=applets))
+        missing = "\n".join(report(root, "wifi:connected\n", None, cinnamon=True, applets="@as []"))
+        assert "sin conexión" in configured and "applet de Cinnamon está configurado" in configured
+        assert "conectado a una red" in missing and "falta el applet" in missing
     print("Conectividad: Wi-Fi conectado o bloqueado, y Bluetooth sin exportar direcciones comprobados.")
 
 
@@ -469,6 +483,9 @@ source "$1"
 scenario=$2
 shift 2
 supported_os() { return 0; }
+has_broadcom_wifi() { [[ $scenario == sta ]]; }
+wifi_interface_exists() { return 1; }
+sta_conflicts() { printf '%s\n' broadcom-sta-dkms broadcom-sta-common; }
 timeout() {
     if [[ $1 == --kill-after=* ]]; then shift; fi
     shift
@@ -513,7 +530,8 @@ preview_modules "$@"
         ("upgrade", ["office"], 20, ("La simulación requiere cambios en paquetes existentes",)),
         ("heif", ["media"], 20, ("Instalación prevista con dependencias: vlc", "HEIF omitido:")),
         ("installed", ["office"], 0, ("La simulación no requiere instalar paquetes nuevos.",)),
-        ("installed", ["system"], 0, ("La selección solicita actualizar el sistema y buscar controladores compatibles.",)),
+        ("installed", ["system"], 0, ("Sistema: al autorizar se aplicarán actualizaciones",)),
+        ("sta", ["network"], 0, ("Controlador de red: se retomará", "Paquetes STA en conflicto: broadcom-sta-dkms,broadcom-sta-common")),
         ("ok", ["unknown"], 64, ()),
     )
     for scenario, modules, code, expected in scenarios:
@@ -523,6 +541,50 @@ preview_modules "$@"
         output = completed.stdout.decode("utf-8")
         assert all(line in output for line in expected), (scenario, output)
     print("Vista previa APT: paquetes instalados, dependencias, faltantes, bloqueos y selección inválida comprobados.")
+
+
+def verify_network_repair(bash):
+    fixture = r"""
+set -eu
+source "$1"
+scenario=$2
+BASE=/usr/lib/integraops-setup
+has_broadcom_wifi() { return 0; }
+wifi_interface_exists() { [[ $scenario == working ]]; }
+reboot_required() { [[ $scenario == reboot ]]; }
+sta_conflicts() { printf '%s\n' broadcom-sta-dkms; }
+modinfo() { printf '%s\n' 'Se consultó el módulo'; return 99; }
+timeout() { shift 2; "$@"; }
+apt-get() {
+    if [[ $1 == -s ]]; then
+        printf '%s\n' 'Purg broadcom-sta-dkms [1]'
+        if [[ $scenario == extra ]]; then printf '%s\n' 'Purg network-manager [1]'; fi
+    else
+        [[ $* == *'apt-guard b43-repair broadcom-sta-dkms'* ]] || return 99
+        printf '%s\n' 'Se llamó a APT con protección'
+    fi
+}
+case $scenario in
+    extra|purge) purge_sta_conflicts broadcom-sta-dkms ;;
+    approved) apply_network_driver broadcom-sta-dkms ;;
+    *) apply_network_driver "" ;;
+esac
+"""
+    packages = BASE / "modules/packages.sh"
+    for scenario, code, expected in (
+        ("reboot", 20, "retomar la preparación del Wi-Fi"),
+        ("working", 0, "se conserva su controlador actual"),
+        ("conflict", 20, "falta autorización"),
+        ("approved", 20, "el kernel activo no ofrece el módulo"),
+        ("extra", 20, "APT propuso otros cambios"),
+        ("purge", 0, "Se llamó a APT con protección"),
+    ):
+        result = subprocess.run([bash, "-s", "--", str(packages), scenario],
+                                input=fixture, capture_output=True, text=True)
+        assert result.returncode == code and expected in result.stdout, (scenario, result)
+        if scenario != "purge":
+            assert "Se llamó a APT con protección" not in result.stdout, result
+    print("Wi-Fi Broadcom: aplazamiento, interfaz existente, autorización y alcance de la purga comprobados.")
 
 
 if __name__ == "__main__":
@@ -536,3 +598,4 @@ if __name__ == "__main__":
     verify_fan_sensors()
     verify_connectivity()
     verify_package_preview(bash)
+    verify_network_repair(bash)

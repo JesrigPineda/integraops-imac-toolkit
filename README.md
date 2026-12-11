@@ -22,7 +22,9 @@ El menú **Herramientas** agrupa la apariencia del escritorio, Ventilador HDD, S
 
 Después de instalar LibreOffice, usa **Herramientas → Accesos directos de oficina** para poner Documentos, Hojas de cálculo y Presentaciones en el escritorio.
 
-Si seleccionas **Sistema**, **Autorizar cambios** aplica las actualizaciones disponibles que no requieran eliminar paquetes. En equipos con Wi-Fi Broadcom sin interfaz, también puede instalar el controlador de red que recomienda la distribución. El informe comprueba la conectividad después de aplicar los cambios.
+Con **Sistema**, Setup diagnostica el equipo y, si autorizas los cambios, actualiza los índices de APT y aplica las actualizaciones que pueden instalarse sin eliminar paquetes. Después prepara el Wi-Fi Broadcom y comprueba la conectividad. Si el sistema pide reiniciar, abre Setup de nuevo y pulsa **Retomar Wi-Fi**.
+
+Para los Broadcom BCM4321 (14e4:4328) y BCM4322 (14e4:432b), Setup puede preparar el firmware b43. Usa Ethernet o conexión USB compartida para descargarlo. Si detecta paquetes Broadcom STA en conflicto, el plan muestra cuáles requiere retirar y pide autorización explícita. En Cinnamon, el informe muestra por separado el estado del Wi-Fi y si el applet de red está configurado.
 
 El diagnóstico consulta SMART, el hardware, los controladores y la conectividad. Cuando SMART informa la resistencia del SSD, muestra el desgaste consumido y la vida útil estimada restante. Una alerta SMART bloquea los cambios de paquetes. La conversión HEIF se instala por separado para que un conflicto no detenga la instalación de los demás paquetes multimedia.
 

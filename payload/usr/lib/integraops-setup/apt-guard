@@ -7,12 +7,32 @@ reject() {
     exit 1
 }
 
+mode=${1:-}
+if [[ $mode == b43-repair ]]; then
+    shift
+    [[ $# -gt 0 ]] || reject 'no se autorizaron paquetes STA.'
+    for package in "$@"; do
+        case $package in
+            bcmwl-kernel-source|broadcom-sta-dkms|broadcom-sta-common) ;;
+            *) reject "paquete fuera de la reparación STA: $package." ;;
+        esac
+    done
+elif [[ $# -ne 0 ]]; then
+    reject 'modo de protección inválido.'
+fi
+
 IFS= read -r header && [[ $header == 'VERSION 2' ]] || reject 'protocolo de APT inesperado.'
 while :; do
     IFS= read -r line || reject 'entrada de APT incompleta.'
     if [[ -z $line ]]; then break; fi
 done
 while IFS=' ' read -r package old direction new action; do
+    if [[ $mode == b43-repair ]]; then
+        [[ " $* " == *" $package "* && -n $old && $old != - && $direction == '>' &&
+            $new == - && $action == '**REMOVE**' ]] ||
+            reject "operación no autorizada durante la reparación STA: $package."
+        continue
+    fi
     [[ $package =~ ^[a-z0-9][a-z0-9+.-]*$ && $old == - && $direction == '<' && -n $new && $new != - ]] ||
         reject "se detectó una modificación de un paquete existente o una acción inválida: $package."
     case "$action" in

@@ -20,6 +20,7 @@ from tkinter import font as tkfont
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from thermal_report import rpm_target
 from xfce_dialog import DesktopProfileDialog
+from xfce_profile import state_directory
 import cinnamon_profile
 from office_shortcuts import create_shortcuts
 
@@ -33,6 +34,8 @@ except ModuleNotFoundError:
 FAN_PROFILE = Path("/etc/integraops-hdd-fan")
 FAN_UNIT = "integraops-hdd-profile.service"
 FAN_STARTUP_LINK = Path("/etc/systemd/system/multi-user.target.wants") / FAN_UNIT
+WIFI_REBOOT_NOTICE = "Reinicio pendiente: vuelve a abrir IntegraOps para retomar la preparación del Wi-Fi."
+STA_CONFLICTS = "Paquetes STA en conflicto: "
 MODULES = {
     "drivers": ("Controladores y firmware", "Inventario PCI, USB y avisos de firmware."),
     "connectivity": ("Wi-Fi y Bluetooth", "Detecta adaptadores, bloqueos y estado de conexión."),
@@ -75,11 +78,11 @@ RESULT_LINES = {
                  "El ventilador HDD está", "El controlador applesmc no expone",
                  "La etiqueta del ventilador HDD no se pudo identificar"),
     "drivers": ("Consulta Controladores adicionales",),
-    "connectivity": ("Wi-Fi:", "Bluetooth:"),
+    "connectivity": ("Wi-Fi:", "Bluetooth:", "Panel de red:", "Detalle de conectividad:"),
     "apply": ("Índices de APT actualizados.", "APT completó las actualizaciones", "Controlador de red",
               "Wi-Fi ya dispone", "Sin recomendación automática", "Reinicio pendiente:", "APT completó la instalación",
               "Los paquetes seleccionados ya estaban instalados."),
-    "preview": ("Sistema: al autorizar", "La selección solicita", "Ya instalados:",
+    "preview": (STA_CONFLICTS, "Controlador de red:", "Sistema: al autorizar", "La selección solicita", "Ya instalados:",
                 "Paquetes solicitados pendientes:", "Instalación prevista con dependencias:",
                 "La simulación no requiere"),
     "system": ("Actualizaciones que siguen disponibles:",),
@@ -165,7 +168,7 @@ def important_output(key, line):
         elif text.startswith("scheduler is "):
             text = ("Servicio de impresión activo." if text == "scheduler is running"
                     else "Servicio de impresión detenido.")
-        attention = key == "connectivity" and ("bloqueados" in text or "no detectó" in text)
+        attention = key == "connectivity" and any(phrase in text for phrase in ("bloqueados", "no detectó", "no está disponible", "falta el applet"))
         return text, "alert" if attention else ""
     return None
 
@@ -179,6 +182,17 @@ class SetupApp:
         self.done = 0
         self.total = 0
         self.selected = []
+        self.resume_network = False
+        self.sta_conflicts = ""
+        self.network_pending = state_directory() / "wifi-reboot"
+        try:
+            self.boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+        except OSError:
+            self.boot_id = ""
+        try:
+            self.pending_boot_id = self.network_pending.read_text(encoding="ascii").strip()
+        except (OSError, UnicodeError):
+            self.pending_boot_id = ""
         self.smart = None
         self.results = []
         self.preview_output = []
@@ -334,6 +348,11 @@ class SetupApp:
             command=lambda: self.approve_button.state(["!disabled" if self.incomplete_ok.get() else "disabled"]),
             style="Review.TCheckbutton",
         )
+        self.repair_sta = tk.BooleanVar(root, False)
+        self.repair_check = ttk.Checkbutton(
+            self.review_actions, text="Retirar los paquetes Broadcom STA indicados en el plan",
+            variable=self.repair_sta, style="Review.TCheckbutton",
+        )
         self.plan = self.output_view(plan_pane, "TkDefaultFont")
         self.summary = self.output_tab("Resultados", "TkDefaultFont")
         for widget in (self.plan, self.summary):
@@ -364,6 +383,8 @@ class SetupApp:
         self.start_button.pack(side="right")
         self.diagnose_button = ttk.Button(controls, text="Solo diagnóstico",
                                          command=lambda: self.start(diagnostics_only=True))
+        self.resume_button = ttk.Button(controls, text="Retomar Wi-Fi",
+                                        command=lambda: self.start(resume_network=True))
         self.approve_button = ttk.Button(controls, text="Autorizar cambios",
                                          style="Primary.TButton", command=lambda: self.review_changes(True))
         self.skip_button = ttk.Button(controls, text="Continuar sin aplicar",
@@ -375,6 +396,9 @@ class SetupApp:
         self.save_button.configure(menu=self.save_menu)
         self.save_button.pack(side="left")
         self.render_plan()
+        self.update_resume_button()
+        if self.pending_boot_id and self.pending_boot_id == self.boot_id:
+            self.status.set("Reinicia el equipo para retomar la preparación del Wi-Fi")
         self.root.after(70, self.receive_events)
 
     def output_tab(self, title, font):
@@ -486,11 +510,13 @@ class SetupApp:
         self.has_output = True
         self.save_menu.entryconfigure("Guardar resultados", state="normal")
 
-    def start(self, *, diagnostics_only=False):
+    def start(self, *, diagnostics_only=False, resume_network=False):
         if self.busy or self.fan_jobs:
             return
         self.busy = True
-        self.selected = self.chosen_modules()
+        self.resume_network = resume_network
+        self.selected = ["drivers", "connectivity"] if resume_network else self.chosen_modules()
+        self.sta_conflicts = ""
         if diagnostics_only:
             self.selected = [key for key in self.selected if key in DIAGNOSTIC]
         self.smart = None
@@ -502,8 +528,11 @@ class SetupApp:
         self.reset_output()
         self.output_tabs.select(1)
         time = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+        requested = self.requested_changes()
         choices = ", ".join(MODULES[key][0] for key in self.selected) or "SMART y hardware"
-        mode = "Preparación con revisión de APT" if any(key in WRITES for key in self.selected) else "Solo diagnóstico"
+        if resume_network:
+            choices += ", preparación de Wi-Fi"
+        mode = "Preparación con revisión de APT" if requested else "Solo diagnóstico"
         self.append(f"IntegraOps Setup {VERSION}\nInicio: {time}\nModo: {mode}\nMódulos: {choices}\n",
                     f"IntegraOps Setup {VERSION}\nInicio: {time}\n", "muted")
         self.start_button.configure(text="Revisión en curso")
@@ -518,14 +547,16 @@ class SetupApp:
         ]
         if "drivers" in self.selected:
             self.remaining.append(("drivers", MODULES["drivers"][0], [ENGINE, "drivers"]))
-        requested = [key for key in self.selected if key in WRITES]
+        if "system" in self.selected or resume_network:
+            self.remaining.append(("connectivity", "Conectividad antes de los cambios", [ENGINE, "connectivity"]))
         if requested:
             self.remaining.extend((
                 ("preview", "Vista previa de APT", [ENGINE, "plan", *requested]),
                 ("apply", "Cambios de paquetes", None),
             ))
         if "connectivity" in self.selected or "system" in self.selected:
-            self.remaining.append(("connectivity", MODULES["connectivity"][0], [ENGINE, "connectivity"]))
+            label = "Verificación final de conectividad" if "system" in self.selected or resume_network else MODULES["connectivity"][0]
+            self.remaining.append(("connectivity", label, [ENGINE, "connectivity"]))
         order = ("system", "phones", "printing", "media", "office", "games", "remote",
                  "optimize", "validate")
         for key in order:
@@ -535,6 +566,9 @@ class SetupApp:
         self.progress.configure(maximum=self.total, value=0)
         self.progress.grid()
         self.next_step()
+
+    def requested_changes(self):
+        return ["network"] if self.resume_network else [key for key in self.selected if key in WRITES]
 
     def next_step(self):
         if not self.remaining:
@@ -566,6 +600,12 @@ class SetupApp:
             content.append(("La vista previa quedó incompleta. Consulta el registro técnico.\n", "alert"))
         if not self.preview_output:
             content.append(("APT no proporcionó el detalle de los paquetes.\n", "alert"))
+        self.repair_sta.set(False)
+        self.repair_check.pack_forget()
+        if self.sta_conflicts:
+            self.repair_check.pack(anchor="w", pady=(6, 0))
+            content.append(("Para sustituir Broadcom STA por b43, mantén una conexión por cable o USB. "
+                            "Autoriza la retirada solo si estás de acuerdo con los paquetes indicados.\n", "muted"))
         self.incomplete_ok.set(False)
         if self.smart == 11:
             content.append(("SMART está incompleto. Autoriza solo si aceptas continuar con ese resultado.\n", "alert"))
@@ -603,7 +643,9 @@ class SetupApp:
             self.append(message, message)
             self.complete_step("apply", label, None)
             return
-        requested = [key for key in self.selected if key in WRITES]
+        requested = self.requested_changes()
+        if self.repair_sta.get() and self.sta_conflicts:
+            requested.insert(0, f"repair-b43={self.sta_conflicts}")
         approval = "verified" if self.smart == 0 else "allow-incomplete"
         command = [PKEXEC, "--disable-internal-agent", str(BASE / "setup-admin"), approval, *requested]
         self.status.set("Solicitando autorización de administrador…")
@@ -634,6 +676,13 @@ class SetupApp:
             if event[0] == "line":
                 _, key, line = event
                 lines.append(line)
+                if key == "preview" and line.startswith(STA_CONFLICTS):
+                    packages = line.removeprefix(STA_CONFLICTS).strip().split(",")
+                    allowed = {"bcmwl-kernel-source", "broadcom-sta-dkms", "broadcom-sta-common"}
+                    if set(packages) <= allowed:
+                        self.sta_conflicts = ",".join(packages)
+                if key == "apply" and line.strip() == WIFI_REBOOT_NOTICE:
+                    self.save_network_pending()
                 if important := important_output(key, line):
                     text, tag = important
                     entry = (text + "\n", tag)
@@ -675,6 +724,15 @@ class SetupApp:
             self.smart = code
         if key == "preview":
             self.preview_code = code
+        if (key == "apply" and code == 0 and self.pending_boot_id
+                and self.pending_boot_id != self.boot_id and self.requested_changes()
+                and (self.resume_network or "system" in self.selected)):
+            try:
+                self.network_pending.unlink(missing_ok=True)
+                self.pending_boot_id = ""
+            except OSError as error:
+                message = f"No se pudo borrar el aviso de Wi-Fi pendiente: {error}\n"
+                self.append(message, message, "alert")
         if code is None:
             result = "Omitido"
         elif code == 0:
@@ -727,10 +785,30 @@ class SetupApp:
         for checkbox in self.checks:
             checkbox.state(["!disabled"])
 
+    def save_network_pending(self):
+        self.pending_boot_id = self.boot_id
+        try:
+            if not self.boot_id:
+                raise OSError("identificador de arranque no disponible")
+            self.network_pending.parent.mkdir(parents=True, exist_ok=True)
+            self.network_pending.write_text(self.boot_id + "\n", encoding="ascii")
+        except OSError as error:
+            message = f"No se pudo guardar el aviso de Wi-Fi pendiente: {error}\n"
+            self.events.put(("line", "apply", message))
+
+    def update_resume_button(self):
+        if self.pending_boot_id and self.boot_id and self.pending_boot_id != self.boot_id:
+            self.resume_button.state(["disabled" if self.busy or self.fan_jobs else "!disabled"])
+            if not self.resume_button.winfo_manager():
+                self.resume_button.pack(side="left", padx=(8, 0))
+        else:
+            self.resume_button.pack_forget()
+
     def update_action_state(self):
         blocked = self.busy or bool(self.fan_jobs)
         self.start_button.state(["disabled" if blocked else "!disabled"])
         self.diagnose_button.state(["disabled" if blocked else "!disabled"])
+        self.update_resume_button()
         self.tools_menu.entryconfigure("Soporte remoto", state="disabled" if blocked else "normal")
         self.tools_menu.entryconfigure("Ventilador HDD", state="disabled" if self.busy else "normal")
 

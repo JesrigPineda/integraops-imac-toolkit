@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cinnamon_profile
 from thermal_report import read_value
 
 
@@ -41,7 +42,7 @@ def all_blocked(states):
     return bool(states) and all(state in {"físico", "software"} for state in states)
 
 
-def report(sysfs, nmcli, bluetooth):
+def report(sysfs, nmcli, bluetooth, *, cinnamon=False, applets=None):
     wifi_radios = radio_states(sysfs, "wlan")
     wifi_states = [line.partition(":")[2] for line in (nmcli or "").splitlines()
                    if line.startswith("wifi:")]
@@ -54,10 +55,24 @@ def report(sysfs, nmcli, bluetooth):
         yield f"Wi-Fi: todos los adaptadores registrados están bloqueados ({', '.join(sorted(set(wifi_radios)))})."
     elif wifi_present and "disconnected" in wifi_states:
         yield "Wi-Fi: adaptador detectado, sin conexión."
+    elif "unavailable" in wifi_states:
+        yield "Wi-Fi: NetworkManager detecta el adaptador, pero todavía no está disponible."
     elif wifi_present:
         yield "Wi-Fi: adaptador detectado. No se pudo confirmar una conexión."
+    elif nmcli is not None:
+        yield "Wi-Fi: Linux no detectó un adaptador operativo. Revisa los controladores y el firmware."
     else:
-        yield "Wi-Fi: Linux no detectó un adaptador. Revisa Controladores adicionales si la iMac tiene Wi-Fi."
+        yield "Wi-Fi: no se pudo identificar una interfaz. Revisa el estado de NetworkManager."
+
+    if cinnamon:
+        if applets is None:
+            yield "Panel de red: no se pudo consultar la configuración de Cinnamon."
+        elif re.search(r"""(?:^|:)network@cinnamon[.]org(?=[:'"])""", applets):
+            yield "Panel de red: el applet de Cinnamon está configurado. Su visibilidad se comprueba en el escritorio."
+        else:
+            yield "Panel de red: falta el applet de red de Cinnamon. Puedes agregarlo desde Applets."
+    elif wifi_states:
+        yield "Panel de red: NetworkManager reconoce la interfaz. Comprueba el icono en tu escritorio."
 
     bt_radios = radio_states(sysfs, "bluetooth")
     power = re.search(r"^\s*Powered: (yes|no)\s*$", bluetooth or "", re.MULTILINE)
@@ -80,5 +95,7 @@ def report(sysfs, nmcli, bluetooth):
 if __name__ == "__main__":
     nmcli = command_output(["/usr/bin/nmcli", "-t", "-f", "TYPE,STATE", "device", "status"])
     bluetooth = command_output(["/usr/bin/bluetoothctl", "show"])
-    for line in report(Path("/sys"), nmcli, bluetooth):
+    cinnamon = cinnamon_profile.active()
+    applets = command_output(["/usr/bin/gsettings", "get", "org.cinnamon", "enabled-applets"]) if cinnamon else None
+    for line in report(Path("/sys"), nmcli, bluetooth, cinnamon=cinnamon, applets=applets):
         print(line)

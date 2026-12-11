@@ -1,6 +1,6 @@
 module_packages() {
     case $1 in
-        system) ;;
+        system|network) ;;
         phones) printf '%s\n' libimobiledevice-utils usbmuxd ifuse gvfs-backends gvfs-fuse rsync ;;
         printing) printf '%s\n' cups cups-client cups-ipp-utils simple-scan sane-utils sane-airscan ;;
         media) printf '%s\n' vlc ffmpeg libheif-examples p7zip-full unzip poppler-utils exfatprogs ;;
@@ -34,18 +34,120 @@ network_driver() {
 }
 
 has_broadcom_wifi() {
-    local device vendor class
-    for device in /sys/bus/pci/devices/*; do
+    local device vendor class id
+    local devices_dir=${2:-/sys/bus/pci/devices}
+    for device in "$devices_dir"/*; do
         [[ -r $device/vendor && -r $device/class ]] || continue
         read -r vendor < "$device/vendor" || continue
         read -r class < "$device/class" || continue
-        if [[ $vendor == 0x14e4 && $class == 0x0280* ]]; then return 0; fi
+        [[ $vendor == 0x14e4 && $class == 0x0280* ]] || continue
+        if [[ ${1:-} != b43 ]]; then return 0; fi
+        [[ -r $device/device ]] && read -r id < "$device/device" || continue
+        if [[ $id == 0x4328 || $id == 0x432b ]]; then return 0; fi
     done
     return 1
 }
 
+readonly -a sta_packages=(bcmwl-kernel-source broadcom-sta-dkms broadcom-sta-common)
+
+sta_conflicts() {
+    local package status
+    for package in "${sta_packages[@]}"; do
+        status=$(dpkg-query -W -f='${db:Status-Status}' -- "$package" 2>/dev/null) || continue
+        if [[ $status == installed || $status == config-files ]]; then
+            printf '%s\n' "$package"
+        fi
+    done
+}
+
+wifi_interface_exists() {
+    local link
+    for link in /sys/class/net/*; do
+        [[ -d $link/wireless || -e $link/phy80211 ]] && return 0
+    done
+    return 1
+}
+
+purge_sta_conflicts() {
+    local simulation hook="$BASE/apt-guard"
+    if ! simulation=$(LC_ALL=C timeout --kill-after=3s 60s apt-get -s purge -- "$@" 2>&1); then
+        printf '%s\n' "$simulation" 'No se pudo simular la eliminación del controlador en conflicto.'
+        return 20
+    fi
+    if ! awk -v approved="$*" '
+        BEGIN { n=split(approved, packages, " "); for (i=1; i<=n; i++) allowed[packages[i]]=1 }
+        /^(Inst|Conf) / { failed=1 }
+        /^(Remv|Purg) / && !($2 in allowed) { failed=1 }
+        END { exit failed }
+    ' <<< "$simulation"; then
+        printf '%s\n' 'No se pudo retirar STA: APT propuso otros cambios de paquetes.'
+        return 20
+    fi
+    if ! apt-get -y "${apt_options[@]}" -o APT::Get::AutomaticRemove=false \
+        -o "DPkg::Pre-Install-Pkgs::=$hook b43-repair $*" \
+        -o "DPkg::Tools::options::$hook::Version=2" purge -- "$@"; then
+        printf '%s\n' 'No se pudo retirar STA. Revisa el registro de APT.'
+        return 20
+    fi
+    printf 'Controlador de red: se retiraron los paquetes STA autorizados (%s).\n' "$*"
+}
+
+apply_b43_firmware() {
+    local approved=$1 conflicts config
+    local -a packages=()
+    printf '%s\n' 'Controlador de red: este chip Broadcom usa b43 y su firmware.'
+    conflicts=$(sta_conflicts | paste -sd , -)
+    if [[ -n $conflicts && $approved != "$conflicts" ]]; then
+        printf 'No se pudo preparar b43: falta autorización para retirar los paquetes STA en conflicto (%s).\n' "$conflicts"
+        return 20
+    fi
+    if ! modinfo -F filename b43 >/dev/null 2>&1; then
+        printf '%s\n' 'No se pudo preparar b43: el kernel activo no ofrece el módulo.'
+        return 20
+    fi
+    if ! apt-get -y "${apt_options[@]}" "${system_rules[@]}" --no-install-recommends install -- firmware-b43-installer ||
+        ! is_installed firmware-b43-installer; then
+        printf '%s\n' 'No se pudo instalar el firmware b43. Comprueba la conexión por cable y que el paquete esté disponible en los repositorios.'
+        return 20
+    fi
+    if [[ ! -s /lib/firmware/b43/ucode5.fw ]]; then
+        printf '%s\n' 'No se pudo confirmar la descarga de los archivos de firmware b43.'
+        return 20
+    fi
+    if [[ -n $conflicts ]]; then
+        if wifi_interface_exists; then
+            printf '%s\n' 'No se pudo retirar STA: apareció una interfaz Wi-Fi durante la preparación.'
+            return 20
+        fi
+        IFS=, read -r -a packages <<< "$conflicts"
+        purge_sta_conflicts "${packages[@]}" || return 20
+    fi
+    if ! config=$(modprobe --showconfig) || awk '
+        ($1 == "blacklist" || $1 == "install") && $2 ~ /^(b43|ssb)$/ { found=1 }
+        END { exit !found }
+    ' <<< "$config"; then
+        printf '%s\n' 'No se pudo preparar b43: revisa las reglas que bloquean b43 o ssb en modprobe.d.'
+        return 20
+    fi
+    if [[ -d /sys/module/wl ]]; then
+        printf '%s\n' 'Reinicio pendiente: vuelve a abrir IntegraOps para retomar la preparación del Wi-Fi.'
+        return 20
+    fi
+    if ! modprobe b43; then
+        printf '%s\n' 'No se pudo cargar b43. Revisa el registro o reinicia para comprobar el Wi-Fi.'
+        return 20
+    fi
+    timeout 6s udevadm settle --timeout=5 || true
+    if ! wifi_interface_exists; then
+        printf '%s\n' 'No se pudo detectar una interfaz Wi-Fi tras cargar b43. Revisa si el kernel informa un error de firmware.'
+        return 20
+    fi
+    printf '%s\n' 'Controlador de red: firmware b43 instalado e interfaz Wi-Fi detectada.'
+}
+
+reboot_required() { [[ -e /run/reboot-required ]]; }
+
 apply_system_updates() {
-    local driver
     printf '%s\n' 'Comprobando las actualizaciones disponibles antes de aplicarlas.'
     if ! LC_ALL=C timeout --kill-after=3s 90s apt-get -s "${system_rules[@]}" upgrade --with-new-pkgs; then
         printf '%s\n' 'La revisión previa de actualizaciones falló.'
@@ -56,18 +158,27 @@ apply_system_updates() {
         return 21
     fi
     printf '%s\n' 'APT completó las actualizaciones compatibles.'
-    if [[ -e /run/reboot-required ]]; then
+    if reboot_required; then
         printf '%s\n' 'Reinicio pendiente: el sistema solicita reiniciar para completar las actualizaciones.'
     fi
 
+}
+
+apply_network_driver() {
+    local driver approved=$1
     if ! has_broadcom_wifi; then return 0; fi
-    local link
-    for link in /sys/class/net/*; do
-        if [[ -d $link/wireless || -e $link/phy80211 ]]; then
-            printf '%s\n' 'Wi-Fi ya dispone de una interfaz; se conserva su controlador actual.'
-            return 0
-        fi
-    done
+    if reboot_required; then
+        printf '%s\n' 'Reinicio pendiente: vuelve a abrir IntegraOps para retomar la preparación del Wi-Fi.'
+        return 20
+    fi
+    if wifi_interface_exists; then
+        printf '%s\n' 'Wi-Fi ya dispone de una interfaz; se conserva su controlador actual.'
+        return 0
+    fi
+    if has_broadcom_wifi b43; then
+        apply_b43_firmware "$approved"
+        return "$?"
+    fi
     if ! command -v ubuntu-drivers >/dev/null; then
         install_new_packages ubuntu-drivers-common || return 20
     fi
@@ -80,8 +191,8 @@ apply_system_updates() {
         return 0
     fi
     if is_installed "$driver"; then
-        printf 'Controlador de red ya instalado: %s\n' "$driver"
-        return 0
+        printf 'No se pudo detectar una interfaz Wi-Fi con el controlador instalado (%s). Revisa el diagnóstico de conectividad.\n' "$driver"
+        return 20
     fi
     printf 'Controlador de red recomendado por la distribución: %s\n' "$driver"
     if ! apt-get -y "${apt_options[@]}" "${system_rules[@]}" --no-install-recommends install -- "$driver" ||
@@ -89,7 +200,9 @@ apply_system_updates() {
         printf 'No se pudo instalar el controlador recomendado: %s.\n' "$driver"
         return 21
     fi
-    printf 'Controlador de red instalado: %s. Es posible que necesite reiniciar para que Linux lo cargue.\n' "$driver"
+    printf 'Controlador de red instalado: %s.\n' "$driver"
+    printf '%s\n' 'Reinicio pendiente: vuelve a abrir IntegraOps para retomar la preparación del Wi-Fi.'
+    return 20
 }
 
 safe_simulation() {
@@ -156,7 +269,7 @@ requested_packages() {
 }
 
 preview_modules() {
-    local targets module package state snapshot heif_pending=0 blocked=0
+    local targets module package state snapshot conflicts heif_pending=0 blocked=0
     local -A states=()
     local -a requested=() installed=() unavailable=() pending=()
     targets=$(requested_packages "$@") || return "$?"
@@ -166,15 +279,18 @@ preview_modules() {
         return 20
     fi
     for module in "$@"; do
-        if [[ $module == system ]]; then
-            printf '%s\n' 'Sistema: al autorizar se aplicarán actualizaciones disponibles y el controlador de red recomendado si es compatible.'
-            break
+        case $module in
+            system) printf '%s\n' 'Sistema: al autorizar se aplicarán actualizaciones y se revisará el Wi-Fi Broadcom.' ;;
+            network) printf '%s\n' 'Controlador de red: se retomará la preparación de Wi-Fi.' ;;
+            *) continue ;;
+        esac
+        if has_broadcom_wifi b43 && ! wifi_interface_exists; then
+            conflicts=$(sta_conflicts | paste -sd , -)
+            if [[ -n $conflicts ]]; then printf 'Paquetes STA en conflicto: %s\n' "$conflicts"; fi
         fi
+        break
     done
-    if [[ -z $targets ]]; then
-        printf '%s\n' 'La selección solicita actualizar el sistema y buscar controladores compatibles.'
-        return 0
-    fi
+    if [[ -z $targets ]]; then return 0; fi
     mapfile -t requested <<< "$targets"
     if ! snapshot=$(LC_ALL=C timeout 15s apt-cache policy "${requested[@]}"); then
         printf '%s\n' 'No se pudo consultar la caché de APT para preparar el plan.'
@@ -250,14 +366,21 @@ supported_os() {
 
 apply_modules() {
     local approval=${1:-} module requested package candidate audit smart=0
-    local refresh=0 missing=0 heif_pending=0 heif_result=0 system_result=0
+    local refresh=0 network=0 repair="" missing=0 heif_pending=0 heif_result=0 system_result=0
     local -a targets=()
     [[ $approval == verified || $approval == allow-incomplete ]] || return 64
     shift
+    if [[ ${1:-} == repair-b43=* ]]; then
+        repair=${1#repair-b43=}
+        shift
+    fi
     requested=$(requested_packages "$@") || return "$?"
     if [[ -n $requested ]]; then mapfile -t targets <<< "$requested"; fi
     for module in "$@"; do
-        if [[ $module == system ]]; then refresh=1; fi
+        case $module in
+            system) refresh=1; network=1 ;;
+            network) network=1 ;;
+        esac
     done
 
     if ! supported_os; then
@@ -284,11 +407,15 @@ apply_modules() {
     if (( refresh == 1 )); then
         printf '%s\n' 'Actualizando índices APT de las fuentes configuradas.'
         if ! apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update; then
-            printf '%s\n' 'Falló la actualización de índices. Se detuvo esta operación.'
+            printf '%s\n' 'Falló la actualización de índices. Comprueba el acceso a Internet y los repositorios. Si falta Wi-Fi, conecta Ethernet o comparte Internet por USB.'
             return 21
         fi
         printf '%s\n' 'Índices de APT actualizados.'
         apply_system_updates || system_result=$?
+        if (( system_result == 21 )); then return 21; fi
+    fi
+    if (( network )); then
+        apply_network_driver "$repair" || system_result=$?
         if (( system_result == 21 )); then return 21; fi
     fi
     local -a pending=()
