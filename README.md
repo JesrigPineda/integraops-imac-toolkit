@@ -1,6 +1,6 @@
 # IntegraOps Setup
 
-[Versión estable: v1.7.13](https://github.com/JesrigPineda/integraops-imac-toolkit/releases/latest)
+[Versión estable: v1.7.15](https://github.com/JesrigPineda/integraops-imac-toolkit/releases/latest)
 
 Asistente gráfico en español para diagnosticar y preparar iMac Intel con Ubuntu LTS 22.04, 24.04 o 26.04 y Linux Mint 21.x o 22.x basado en Ubuntu, incluido Linux Mint 22.3 Cinnamon de 64 bits.
 
