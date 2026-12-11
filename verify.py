@@ -507,7 +507,7 @@ preview_modules "$@"
         ("upgrade", ["office"], 20, ("La simulación requiere cambios en paquetes existentes",)),
         ("heif", ["media"], 20, ("Instalación prevista con dependencias: vlc", "HEIF omitido:")),
         ("installed", ["office"], 0, ("La simulación no requiere instalar paquetes nuevos.",)),
-        ("installed", ["system"], 0, ("La selección solo solicita actualizar los índices de APT.",)),
+        ("installed", ["system"], 0, ("La selección solicita actualizar el sistema y buscar controladores compatibles.",)),
         ("ok", ["unknown"], 64, ()),
     )
     for scenario, modules, code, expected in scenarios:

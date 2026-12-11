@@ -36,7 +36,7 @@ FAN_STARTUP_LINK = Path("/etc/systemd/system/multi-user.target.wants") / FAN_UNI
 MODULES = {
     "drivers": ("Controladores y firmware", "Inventario PCI, USB y avisos de firmware."),
     "connectivity": ("Wi-Fi y Bluetooth", "Detecta adaptadores, bloqueos y estado de conexión."),
-    "system": ("Sistema", "Actualiza índices de APT y lista actualizaciones."),
+    "system": ("Sistema", "Aplica actualizaciones y busca un controlador de red compatible."),
     "phones": ("iPhone, iPad y Android", "Acceso a fotos por USB y archivos por MTP."),
     "printing": ("Impresoras y escáneres", "CUPS, IPP y utilidades SANE."),
     "media": ("Formatos y multimedia", "VLC, HEIC, archivos comprimidos y exFAT."),
@@ -75,12 +75,13 @@ RESULT_LINES = {
                  "La etiqueta del ventilador HDD no se pudo identificar"),
     "drivers": ("Consulta Controladores adicionales",),
     "connectivity": ("Wi-Fi:", "Bluetooth:"),
-    "apply": ("Índices de APT actualizados.", "APT completó la instalación",
+    "apply": ("Índices de APT actualizados.", "APT completó las actualizaciones", "Controlador de red",
+              "Wi-Fi ya dispone", "Sin recomendación automática", "Reinicio pendiente:", "APT completó la instalación",
               "Los paquetes seleccionados ya estaban instalados."),
-    "preview": ("Índices APT:", "La selección solo solicita", "Ya instalados:",
+    "preview": ("Sistema: al autorizar", "La selección solicita", "Ya instalados:",
                 "Paquetes solicitados pendientes:", "Instalación prevista con dependencias:",
                 "La simulación no requiere"),
-    "system": ("La simulación de APT encontró", "Usa el gestor de actualizaciones"),
+    "system": ("Actualizaciones que siguen disponibles:",),
     "optimize": ("Revisa espacio y RAM", "Si falta memoria"),
     "validate": ("dpkg no informa", "Dispositivos Apple visibles", "Montajes MTP visibles",
                  "Escáneres detectados:", "scheduler is ", "Pruebas manuales:"),
@@ -495,14 +496,14 @@ class SetupApp:
         ]
         if "drivers" in self.selected:
             self.remaining.append(("drivers", MODULES["drivers"][0], [ENGINE, "drivers"]))
-        if "connectivity" in self.selected:
-            self.remaining.append(("connectivity", MODULES["connectivity"][0], [ENGINE, "connectivity"]))
         requested = [key for key in self.selected if key in WRITES]
         if requested:
             self.remaining.extend((
                 ("preview", "Vista previa de APT", [ENGINE, "plan", *requested]),
                 ("apply", "Cambios de paquetes", None),
             ))
+        if "connectivity" in self.selected or "system" in self.selected:
+            self.remaining.append(("connectivity", MODULES["connectivity"][0], [ENGINE, "connectivity"]))
         order = ("system", "phones", "printing", "media", "office", "games", "remote",
                  "optimize", "validate")
         for key in order:

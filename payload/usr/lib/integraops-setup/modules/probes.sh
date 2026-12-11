@@ -72,14 +72,13 @@ optimize() {
 
 pending_updates() {
     local output count
-    if ! output=$(LC_ALL=C timeout 30s apt-get -s upgrade 2>&1); then
+    if ! output=$(LC_ALL=C timeout 30s apt-get -s --no-remove upgrade --with-new-pkgs 2>&1); then
         printf '%s\n' "$output"
         return 20
     fi
     count=$(awk '/^Inst / {n++} END {print n+0}' <<< "$output")
-    printf 'La simulación de APT encontró %s actualizaciones aplicables.\n' "$count"
+    printf 'Actualizaciones que siguen disponibles: %s.\n' "$count"
     awk '/^Inst / {print $2}' <<< "$output"
-    printf '%s\n' 'Usa el gestor de actualizaciones de la distribución para revisar y aplicar cambios.'
 }
 
 validate() {

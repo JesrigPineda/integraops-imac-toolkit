@@ -22,6 +22,8 @@ El menú **Herramientas** agrupa la apariencia del escritorio, Ventilador HDD, S
 
 Después de instalar LibreOffice, usa **Herramientas → Accesos directos de oficina** para poner Documentos, Hojas de cálculo y Presentaciones en el escritorio.
 
+Si seleccionas **Sistema**, **Autorizar cambios** aplica las actualizaciones disponibles que no requieran eliminar paquetes. En equipos con Wi-Fi Broadcom sin interfaz, también puede instalar el controlador de red que recomienda la distribución. El informe comprueba la conectividad después de aplicar los cambios.
+
 El diagnóstico consulta SMART, el hardware, los controladores y la conectividad. Cuando SMART informa la resistencia del SSD, muestra el desgaste consumido y la vida útil estimada restante. Una alerta SMART bloquea los cambios de paquetes. La conversión HEIF se instala por separado para que un conflicto no detenga la instalación de los demás paquetes multimedia.
 
 ### Escritorio Cinnamon

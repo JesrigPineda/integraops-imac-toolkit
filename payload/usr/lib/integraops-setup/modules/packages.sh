@@ -21,6 +21,76 @@ readonly -a apt_options=(
     -o APT::Get::AllowUnauthenticated=false
 )
 readonly heif_package=libheif-examples
+readonly -a system_rules=(--no-remove -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+
+network_driver() {
+    command -v ubuntu-drivers >/dev/null || return 1
+    local candidates
+    candidates=$(LC_ALL=C timeout --kill-after=3s 45s ubuntu-drivers devices) || return 1
+    awk '$1 == "driver" && $2 == ":" &&
+         ($3 == "bcmwl-kernel-source" || $3 == "broadcom-sta-dkms") && $NF == "recommended" {
+             print $3; exit
+         }' <<< "$candidates"
+}
+
+has_broadcom_wifi() {
+    local device vendor class
+    for device in /sys/bus/pci/devices/*; do
+        [[ -r $device/vendor && -r $device/class ]] || continue
+        read -r vendor < "$device/vendor" || continue
+        read -r class < "$device/class" || continue
+        if [[ $vendor == 0x14e4 && $class == 0x0280* ]]; then return 0; fi
+    done
+    return 1
+}
+
+apply_system_updates() {
+    local driver
+    printf '%s\n' 'Comprobando las actualizaciones disponibles antes de aplicarlas.'
+    if ! LC_ALL=C timeout --kill-after=3s 90s apt-get -s "${system_rules[@]}" upgrade --with-new-pkgs; then
+        printf '%s\n' 'La revisión previa de actualizaciones falló.'
+        return 21
+    fi
+    if ! apt-get -y "${apt_options[@]}" "${system_rules[@]}" upgrade --with-new-pkgs; then
+        printf '%s\n' 'APT se detuvo al aplicar las actualizaciones.'
+        return 21
+    fi
+    printf '%s\n' 'APT completó las actualizaciones compatibles.'
+    if [[ -e /run/reboot-required ]]; then
+        printf '%s\n' 'Reinicio pendiente: el sistema solicita reiniciar para completar las actualizaciones.'
+    fi
+
+    if ! has_broadcom_wifi; then return 0; fi
+    local link
+    for link in /sys/class/net/*; do
+        if [[ -d $link/wireless || -e $link/phy80211 ]]; then
+            printf '%s\n' 'Wi-Fi ya dispone de una interfaz; se conserva su controlador actual.'
+            return 0
+        fi
+    done
+    if ! command -v ubuntu-drivers >/dev/null; then
+        install_new_packages ubuntu-drivers-common || return 20
+    fi
+    if ! driver=$(network_driver); then
+        printf '%s\n' 'No se pudo consultar la recomendación automática de controladores de red.'
+        return 20
+    fi
+    if [[ -z $driver ]]; then
+        printf '%s\n' 'Sin recomendación automática para los controladores de red compatibles.'
+        return 0
+    fi
+    if is_installed "$driver"; then
+        printf 'Controlador de red ya instalado: %s\n' "$driver"
+        return 0
+    fi
+    printf 'Controlador de red recomendado por la distribución: %s\n' "$driver"
+    if ! apt-get -y "${apt_options[@]}" "${system_rules[@]}" --no-install-recommends install -- "$driver" ||
+        ! is_installed "$driver"; then
+        printf 'No se pudo instalar el controlador recomendado: %s.\n' "$driver"
+        return 21
+    fi
+    printf 'Controlador de red instalado: %s. Es posible que necesite reiniciar para que Linux lo cargue.\n' "$driver"
+}
 
 safe_simulation() {
     local simulation
@@ -97,12 +167,12 @@ preview_modules() {
     fi
     for module in "$@"; do
         if [[ $module == system ]]; then
-            printf '%s\n' 'Índices APT: se actualizarán si autorizas los cambios.'
+            printf '%s\n' 'Sistema: al autorizar se aplicarán actualizaciones disponibles y el controlador de red recomendado si es compatible.'
             break
         fi
     done
     if [[ -z $targets ]]; then
-        printf '%s\n' 'La selección solo solicita actualizar los índices de APT.'
+        printf '%s\n' 'La selección solicita actualizar el sistema y buscar controladores compatibles.'
         return 0
     fi
     mapfile -t requested <<< "$targets"
@@ -180,7 +250,7 @@ supported_os() {
 
 apply_modules() {
     local approval=${1:-} module requested package candidate audit smart=0
-    local refresh=0 missing=0 heif_pending=0 heif_result=0
+    local refresh=0 missing=0 heif_pending=0 heif_result=0 system_result=0
     local -a targets=()
     [[ $approval == verified || $approval == allow-incomplete ]] || return 64
     shift
@@ -218,6 +288,8 @@ apply_modules() {
             return 21
         fi
         printf '%s\n' 'Índices de APT actualizados.'
+        apply_system_updates || system_result=$?
+        if (( system_result == 21 )); then return 21; fi
     fi
     local -a pending=()
     for package in "${targets[@]}"; do
@@ -248,4 +320,5 @@ apply_modules() {
         fi
     fi
     if (( missing == 1 )); then return 20; fi
+    return "$system_result"
 }
