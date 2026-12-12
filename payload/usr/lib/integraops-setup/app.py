@@ -22,7 +22,7 @@ from thermal_report import rpm_target
 from xfce_dialog import DesktopProfileDialog
 from xfce_profile import state_directory
 import cinnamon_profile
-from office_shortcuts import create_shortcuts
+from office_shortcuts import AUDIO, VIDEO, create_shortcuts
 
 BASE = Path("/usr/lib/integraops-setup")
 PKEXEC = "/usr/bin/pkexec"
@@ -37,30 +37,30 @@ FAN_STARTUP_LINK = Path("/etc/systemd/system/multi-user.target.wants") / FAN_UNI
 WIFI_REBOOT_NOTICE = "Reinicio pendiente: vuelve a abrir IntegraOps para retomar la preparación del Wi-Fi."
 STA_CONFLICTS = "Paquetes STA en conflicto: "
 MODULES = {
-    "drivers": ("Controladores y firmware", "Inventario PCI, USB y avisos de firmware."),
-    "connectivity": ("Wi-Fi y Bluetooth", "Detecta adaptadores, bloqueos y estado de conexión."),
-    "system": ("Sistema", "Aplica actualizaciones y busca un controlador de red compatible."),
-    "phones": ("iPhone, iPad y Android", "Acceso a fotos por USB y archivos por MTP."),
-    "printing": ("Impresoras y escáneres", "CUPS, IPP y utilidades SANE."),
-    "media": ("Formatos y multimedia", "VLC, HEIC, archivos comprimidos y exFAT."),
-    "office": ("Ofimática", "LibreOffice Writer, Calc e Impress."),
-    "games": ("Juegos ligeros", "Solitario y OpenTTD."),
-    "optimize": ("Optimización", "Revisa RAM, espacio y swap. Sugiere ajustes."),
-    "validate": ("Validación", "USB, Apple, MTP, impresión y estado de dpkg."),
-    "remote": ("Herramienta de soporte remoto", "Instala x11vnc para sesiones temporales."),
+    "drivers": ("Controladores", "Revisa si el equipo reconoce sus componentes y si aparecen avisos de controladores."),
+    "connectivity": ("Wi-Fi y Bluetooth", "Comprueba si están disponibles, bloqueados o conectados."),
+    "system": ("Actualizaciones y Wi-Fi", "Instala actualizaciones compatibles y, si hace falta, prepara el Wi-Fi Broadcom."),
+    "phones": ("iPhone, iPad y Android", "Prepara la importación de fotos y el acceso a archivos por USB."),
+    "printing": ("Impresoras y escáneres", "Instala herramientas para imprimir y escanear."),
+    "media": ("Formatos y multimedia", "Prepara reproductores, fotos HEIC, archivos ZIP y memorias exFAT."),
+    "office": ("LibreOffice", "Prepara Writer para documentos, Calc para hojas de cálculo e Impress para presentaciones."),
+    "games": ("Juegos ligeros", "Instala Solitario y OpenTTD."),
+    "optimize": ("Memoria y espacio", "Revisa la memoria y el espacio disponible y muestra sugerencias."),
+    "validate": ("Dispositivos y aplicaciones", "Comprueba servicios de impresión, dispositivos USB y si quedaron instalaciones pendientes."),
+    "remote": ("Soporte remoto", "Instala la herramienta para iniciar sesiones de ayuda temporales."),
 }
 WRITES = {"system", "phones", "printing", "media", "office", "games", "remote"}
 DIAGNOSTIC = frozenset({"drivers", "connectivity", "optimize", "validate"})
 PROFILES = {
     "Solo diagnóstico": DIAGNOSTIC,
-    "Hogar": DIAGNOSTIC | {"system", "phones", "printing", "media"},
+    "Hogar": DIAGNOSTIC | {"system", "phones", "printing", "media", "office"},
     "Oficina": DIAGNOSTIC | {"system", "printing", "office"},
 }
 PROFILE_DETAILS = {
-    "Solo diagnóstico": "Revisa el hardware y el estado del equipo.",
-    "Hogar": "Prepara el equipo para fotos, impresión y multimedia.",
-    "Oficina": "Prepara el equipo para impresión y ofimática.",
-    "Personalizado": "Elige las comprobaciones y los paquetes que necesitas.",
+    "Solo diagnóstico": "Para saber cómo está el equipo. Puede pedir permiso para leer el estado del disco.",
+    "Hogar": "Para usar el equipo con vídeos, música, fotos del móvil y documentos.",
+    "Oficina": "Para trabajar con documentos, hojas de cálculo, presentaciones, impresoras y escáneres.",
+    "Personalizado": "Marca solo las revisiones y herramientas que necesitas.",
 }
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 INK = "#18252e"
@@ -85,6 +85,8 @@ RESULT_LINES = {
     "preview": (STA_CONFLICTS, "Controlador de red:", "Sistema: al autorizar", "La selección solicita", "Ya instalados:",
                 "Paquetes solicitados pendientes:", "Instalación prevista con dependencias:",
                 "La simulación no requiere"),
+    "shortcuts": ("Acceso listo:", "Acceso pendiente:"),
+    "players": ("Instalado:",),
     "system": ("Actualizaciones que siguen disponibles:",),
     "optimize": ("Revisa espacio y RAM", "Si falta memoria"),
     "validate": ("dpkg no informa", "Dispositivos Apple visibles", "Montajes MTP visibles",
@@ -114,7 +116,9 @@ STEP_GUIDANCE = {
     "system": "Si quedan paquetes pendientes, revísalos en el Gestor de actualizaciones.",
     "phones": "Conecta el dispositivo desbloqueado por USB y acepta la solicitud de confianza.",
     "printing": "Comprueba que la impresora o el escáner estén conectados y encendidos.",
-    "media": "Revisa qué paquetes faltan; VLC y el conversor HEIF se instalan por separado.",
+    "media": "Revisa qué formatos siguen pendientes; el conversor HEIF se instala por separado.",
+    "shortcuts": "Comprueba que la carpeta de escritorio esté habilitada y que las aplicaciones estén instaladas.",
+    "players": "Revisa en el plan si el reproductor está disponible en los repositorios.",
     "office": "Revisa si falta Writer, Calc o Impress y vuelve a ejecutar el perfil Oficina.",
     "games": "Revisa en el informe qué juegos aparecen pendientes de instalar.",
     "remote": "Si faltan los componentes de acceso remoto, revisa la instalación del módulo.",
@@ -241,6 +245,7 @@ class SetupApp:
         style.map("Header.TMenubutton", background=[("active", TINT), ("pressed", LINE)])
         style.configure("TCombobox", padding=5)
         style.map("TCombobox", fieldbackground=[("readonly", SURFACE)])
+        style.configure("Surface.TRadiobutton", background=SURFACE, foreground=INK, padding=(0, 3))
         style.configure("Review.TFrame", background=TINT)
         style.configure("Review.TLabel", background=TINT, foreground=INK,
                         font=(family, 10, "bold"))
@@ -268,7 +273,7 @@ class SetupApp:
                                     command=self.show_desktop)
         self.tools_menu.add_command(label="Ventilador HDD", command=self.show_fan)
         self.tools_menu.add_command(label="Soporte remoto", command=self.show_remote)
-        self.tools_menu.add_command(label="Accesos directos de oficina", command=self.office_shortcuts)
+        self.tools_menu.add_command(label="Accesos del escritorio", command=self.desktop_shortcuts)
         self.tools_menu.add_separator()
         self.tools_menu.add_command(label="Guía rápida", command=self.help)
         tools_button.configure(menu=self.tools_menu)
@@ -287,12 +292,16 @@ class SetupApp:
         sidebar.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
         sidebar.columnconfigure(0, weight=1)
         sidebar.rowconfigure(4, weight=1)
-        ttk.Label(sidebar, text="Perfil", style="SurfaceHeading.TLabel").grid(row=0, sticky="w")
+        ttk.Label(sidebar, text="¿Qué quieres hacer?", style="SurfaceHeading.TLabel").grid(row=0, sticky="w")
         self.profile = tk.StringVar(root, "Solo diagnóstico")
-        self.profile_picker = ttk.Combobox(sidebar, textvariable=self.profile, state="readonly",
-                                           values=(*PROFILES, "Personalizado"), width=25)
-        self.profile_picker.grid(row=1, columnspan=2, sticky="ew", pady=(6, 0))
-        self.profile_picker.bind("<<ComboboxSelected>>", self.apply_profile)
+        profiles = ttk.Frame(sidebar, style="Surface.TFrame", padding=(0, 5, 0, 0))
+        profiles.grid(row=1, columnspan=2, sticky="ew")
+        self.profile_buttons = []
+        for name in (*PROFILES, "Personalizado"):
+            button = ttk.Radiobutton(profiles, text=name, value=name, variable=self.profile,
+                                     command=self.apply_profile, style="Surface.TRadiobutton")
+            button.pack(anchor="w", pady=1)
+            self.profile_buttons.append(button)
         module_width = max(font.measure(name) for name, _ in MODULES.values())
         sidebar_width = max(252, module_width + 38)
         self.profile_detail = tk.StringVar(root)
@@ -330,6 +339,24 @@ class SetupApp:
                 check.bind("<FocusIn>", lambda event: self.show_selection(selection, picker, event.widget))
                 ttk.Label(picker, text=detail, style="SurfaceMuted.TLabel",
                           wraplength=sidebar_width - 36).pack(anchor="w", padx=(22, 0), pady=(0, 6))
+                if key == "media":
+                    self.video_player = tk.StringVar(root, next(iter(VIDEO)))
+                    self.audio_player = tk.StringVar(root, next(iter(AUDIO)))
+                    self.player_pickers = []
+                    for label, value, choices in (("Vídeo", self.video_player, VIDEO),
+                                                  ("Música", self.audio_player, AUDIO)):
+                        ttk.Label(picker, text=label, style="SurfaceMuted.TLabel").pack(anchor="w", padx=(22, 0))
+                        player_picker = ttk.Combobox(picker, textvariable=value, values=tuple(choices),
+                                                     state="readonly", width=22)
+                        player_picker.pack(fill="x", padx=(22, 0), pady=(1, 5))
+                        player_picker.bind("<<ComboboxSelected>>", self.selection_changed)
+                        self.player_pickers.append(player_picker)
+        self.prepare_shortcuts = tk.BooleanVar(root, False)
+        self.shortcuts_check = ttk.Checkbutton(
+            sidebar, text="Crear accesos en el escritorio", variable=self.prepare_shortcuts,
+            command=self.selection_changed, style="Surface.TCheckbutton",
+        )
+        self.shortcuts_check.grid(row=5, sticky="w", pady=(5, 0))
         for widget in (selection, picker, *picker.winfo_children()):
             widget.bind("<Button-4>", lambda event: selection.yview_scroll(-2, "units"))
             widget.bind("<Button-5>", lambda event: selection.yview_scroll(2, "units"))
@@ -338,13 +365,13 @@ class SetupApp:
         self.output_tabs = ttk.Notebook(body)
         self.output_tabs.grid(row=0, column=1, sticky="nsew")
         plan_pane = ttk.Frame(self.output_tabs)
-        self.output_tabs.add(plan_pane, text="Plan")
+        self.output_tabs.add(plan_pane, text="Qué incluye")
         self.review_actions = ttk.Frame(plan_pane, padding=(14, 10), style="Review.TFrame")
         ttk.Label(self.review_actions, text="Revisa los cambios antes de autorizarlos",
                   style="Review.TLabel").pack(anchor="w")
         self.incomplete_ok = tk.BooleanVar(root, False)
         self.incomplete_check = ttk.Checkbutton(
-            self.review_actions, text="Permitir cambios de paquetes con SMART incompleto", variable=self.incomplete_ok,
+            self.review_actions, text="Permitir la instalación con la revisión del disco incompleta", variable=self.incomplete_ok,
             command=lambda: self.approve_button.state(["!disabled" if self.incomplete_ok.get() else "disabled"]),
             style="Review.TCheckbutton",
         )
@@ -425,6 +452,7 @@ class SetupApp:
 
     def apply_profile(self, _event=None):
         if selection := PROFILES.get(self.profile.get()):
+            self.prepare_shortcuts.set(self.profile.get() in {"Hogar", "Oficina"})
             for key, option in self.options.items():
                 option.set(key in selection)
         elif not self.module_panel.winfo_manager():
@@ -451,25 +479,41 @@ class SetupApp:
         selected = self.chosen_modules()
         requested = [key for key in selected if key in WRITES]
         self.profile_detail.set(PROFILE_DETAILS[self.profile.get()])
+        for picker in self.player_pickers:
+            picker.state(["!disabled" if "media" in selected and not self.busy else "disabled"])
         entries = [
-            ("Comprobaciones\n", "heading"),
-            ("- Discos SMART e inventario de hardware\n", ""),
+            (f"{self.profile.get()}\n", "heading"),
+            ("\nQué revisa\n", "heading"),
+            ("• Estado del disco y datos del equipo. La lectura del disco puede pedir permiso.\n", ""),
         ]
-        entries.extend((f"- {MODULES[key][0]}\n", "") for key in selected if key in DIAGNOSTIC)
-        entries.append(("La lectura SMART puede pedir autorización.\n", "muted"))
-        entries.append(("\nCambios de paquetes\n", "heading"))
+        if "system" in selected and "connectivity" not in selected:
+            selected = [*selected, "connectivity"]
+        for key in selected:
+            if key in DIAGNOSTIC:
+                title, detail = MODULES[key]
+                entries.append((f"• {title}. {detail}\n", ""))
         if requested:
-            entries.extend((f"- {MODULES[key][0]}\n", "") for key in requested)
-            entries.append(("Revisarás la simulación de APT antes de decidir si autorizas los cambios.\n", "muted"))
-        else:
-            entries.append(("Este plan realiza comprobaciones de lectura.\n", "muted"))
+            entries.append(("\nQué prepara si autorizas\n", "heading"))
+            for key in requested:
+                title, detail = MODULES[key]
+                entries.append((f"• {title}. {detail}\n", ""))
+                if key == "media":
+                    video, audio = self.video_player.get(), self.audio_player.get()
+                    entries.append((f"   Vídeo  {video}\n   Música  {audio}\n", "muted"))
+            entries.append(("Antes de instalar, podrás revisar los cambios y decidir si los autorizas.\n", "muted"))
+        if self.prepare_shortcuts.get():
+            entries.append(("\nQué deja en el escritorio\n", "heading"))
+            entries.append(("• Internet abre el navegador. Dentro de Multimedia y Oficina verás accesos a las aplicaciones instaladas.\n", ""))
+        elif not requested:
+            entries.append(("\nSe genera un informe. Este plan no instala aplicaciones ni cambia el escritorio.\n", "muted"))
         self.plan.configure(state="normal")
         self.plan.delete("1.0", "end")
         self.plan.configure(state="disabled")
         self.write_output(self.plan, entries)
         self.plan.see("1.0")
-        self.start_button.configure(text="Revisar cambios" if requested else "Iniciar diagnóstico")
-        if requested:
+        has_changes = requested or self.prepare_shortcuts.get()
+        self.start_button.configure(text="Iniciar preparación" if has_changes else "Iniciar diagnóstico")
+        if has_changes:
             self.diagnose_button.pack(side="right", padx=(0, 8))
         else:
             self.diagnose_button.pack_forget()
@@ -517,6 +561,8 @@ class SetupApp:
         self.resume_network = resume_network
         self.selected = ["drivers", "connectivity"] if resume_network else self.chosen_modules()
         self.sta_conflicts = ""
+        shortcuts = self.prepare_shortcuts.get() and not (diagnostics_only or resume_network)
+        self.players = (VIDEO[self.video_player.get()], AUDIO[self.audio_player.get()]) if "media" in self.selected else ("", "")
         if diagnostics_only:
             self.selected = [key for key in self.selected if key in DIAGNOSTIC]
         self.smart = None
@@ -532,11 +578,12 @@ class SetupApp:
         choices = ", ".join(MODULES[key][0] for key in self.selected) or "SMART y hardware"
         if resume_network:
             choices += ", preparación de Wi-Fi"
-        mode = "Preparación con revisión de APT" if requested else "Solo diagnóstico"
+        mode = "Preparación con revisión de APT" if requested else ("Preparación del escritorio" if shortcuts else "Solo diagnóstico")
         self.append(f"IntegraOps Setup {VERSION}\nInicio: {time}\nModo: {mode}\nMódulos: {choices}\n",
                     f"IntegraOps Setup {VERSION}\nInicio: {time}\n", "muted")
         self.start_button.configure(text="Revisión en curso")
-        self.profile_picker.state(["disabled"])
+        for button in self.profile_buttons:
+            button.state(["disabled"])
         self.update_action_state()
         self.save_button.state(["!disabled"])
         for checkbox in self.checks:
@@ -551,8 +598,8 @@ class SetupApp:
             self.remaining.append(("connectivity", "Conectividad antes de los cambios", [ENGINE, "connectivity"]))
         if requested:
             self.remaining.extend((
-                ("preview", "Vista previa de APT", [ENGINE, "plan", *requested]),
-                ("apply", "Cambios de paquetes", None),
+                ("preview", "Revisión de aplicaciones y actualizaciones", [ENGINE, "plan", *requested]),
+                ("apply", "Instalación y actualizaciones", None),
             ))
         if "connectivity" in self.selected or "system" in self.selected:
             label = "Verificación final de conectividad" if "system" in self.selected or resume_network else MODULES["connectivity"][0]
@@ -561,14 +608,26 @@ class SetupApp:
                  "optimize", "validate")
         for key in order:
             if key in self.selected:
-                self.remaining.append((key, MODULES[key][0], [ENGINE, key]))
+                target = "formats" if key == "media" else key
+                self.remaining.append((key, MODULES[key][0], [ENGINE, target]))
+                if key == "media":
+                    self.remaining.extend(("players", f"Reproductor {player}", [ENGINE, player])
+                                          for player in self.players if player)
+        if shortcuts:
+            self.remaining.append(("shortcuts", "Accesos del escritorio",
+                                   [sys.executable, "-I", str(BASE / "office_shortcuts.py"), *self.players]))
         self.total = len(self.remaining)
         self.progress.configure(maximum=self.total, value=0)
         self.progress.grid()
         self.next_step()
 
     def requested_changes(self):
-        return ["network"] if self.resume_network else [key for key in self.selected if key in WRITES]
+        if self.resume_network:
+            return ["network"]
+        requested = ["formats" if key == "media" else key for key in self.selected if key in WRITES]
+        if "media" in self.selected:
+            requested.extend(player for player in self.players if player)
+        return requested
 
     def next_step(self):
         if not self.remaining:
@@ -595,11 +654,11 @@ class SetupApp:
             return
 
         self.pending_review = label
-        content = [("\nVista previa de APT\n", "heading"), *self.preview_output]
+        content = [("\nRevisa qué se instalará\n", "heading"), *self.preview_output]
         if self.preview_code != 0:
-            content.append(("La vista previa quedó incompleta. Consulta el registro técnico.\n", "alert"))
+            content.append(("La lista de instalación quedó incompleta. Consulta el registro técnico para ver el motivo.\n", "alert"))
         if not self.preview_output:
-            content.append(("APT no proporcionó el detalle de los paquetes.\n", "alert"))
+            content.append(("El sistema no pudo mostrar qué aplicaciones se instalarían.\n", "alert"))
         self.repair_sta.set(False)
         self.repair_check.pack_forget()
         if self.sta_conflicts:
@@ -608,14 +667,14 @@ class SetupApp:
                             "Autoriza la retirada solo si estás de acuerdo con los paquetes indicados.\n", "muted"))
         self.incomplete_ok.set(False)
         if self.smart == 11:
-            content.append(("SMART está incompleto. Autoriza solo si aceptas continuar con ese resultado.\n", "alert"))
+            content.append(("La comprobación del disco quedó incompleta. Lee el aviso antes de decidir si continúas.\n", "alert"))
             self.approve_button.state(["disabled"])
             self.incomplete_check.pack(anchor="w", pady=(6, 0))
         else:
             self.incomplete_check.pack_forget()
             self.approve_button.state(["!disabled"])
-        content.append(("El plan usa los índices actuales. Si se actualizan, la lista puede variar. "
-                        "IntegraOps volverá a comprobar SMART y simulará la instalación antes de aplicarla.\n", "muted"))
+        content.append(("La lista puede cambiar al buscar actualizaciones. "
+                        "Setup vuelve a comprobar el disco y revisa el plan antes de instalar.\n", "muted"))
         review_start = self.plan.index("end-1c")
         self.write_output(self.plan, content)
         self.review_actions.pack(side="top", fill="x", before=self.plan.master)
@@ -639,6 +698,10 @@ class SetupApp:
         self.start_button.pack(side="right")
         self.output_tabs.select(1)
         if not approved:
+            remaining = [step for step in self.remaining if step[0] != "shortcuts"]
+            self.total -= len(self.remaining) - len(remaining)
+            self.remaining = remaining
+            self.progress.configure(maximum=self.total)
             message = "Se eligió continuar con las comprobaciones de solo lectura.\n"
             self.append(message, message)
             self.complete_step("apply", label, None)
@@ -781,7 +844,8 @@ class SetupApp:
             self.summary.see("1.0")
         self.render_plan()
         self.update_action_state()
-        self.profile_picker.state(["!disabled"])
+        for button in self.profile_buttons:
+            button.state(["!disabled"])
         for checkbox in self.checks:
             checkbox.state(["!disabled"])
 
@@ -808,6 +872,8 @@ class SetupApp:
         blocked = self.busy or bool(self.fan_jobs)
         self.start_button.state(["disabled" if blocked else "!disabled"])
         self.diagnose_button.state(["disabled" if blocked else "!disabled"])
+        self.shortcuts_check.state(["disabled" if blocked else "!disabled"])
+        self.tools_menu.entryconfigure("Accesos del escritorio", state="disabled" if blocked else "normal")
         self.update_resume_button()
         self.tools_menu.entryconfigure("Soporte remoto", state="disabled" if blocked else "normal")
         self.tools_menu.entryconfigure("Ventilador HDD", state="disabled" if self.busy else "normal")
@@ -853,10 +919,10 @@ class SetupApp:
             f"{log.strip() or 'Todavía no hay operaciones registradas en esta sesión.'}\n"
         )
 
-    def office_shortcuts(self):
-        title = "Accesos directos de oficina"
+    def desktop_shortcuts(self):
+        title = "Accesos del escritorio"
         try:
-            outcomes = create_shortcuts(cinnamon=self.cinnamon)
+            outcomes, _ = create_shortcuts(cinnamon=self.cinnamon)
         except (OSError, ValueError) as error:
             messagebox.showerror(title, str(error), parent=self.root)
             return

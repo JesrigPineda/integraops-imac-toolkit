@@ -14,13 +14,15 @@ También está disponible el [instalador en ZIP](https://github.com/JesrigPineda
 
 ## Uso
 
-1. Elige **Solo diagnóstico**, **Hogar** u **Oficina** y selecciona los módulos.
-2. Revisa **Plan** antes de iniciar el diagnóstico o autorizar la instalación de paquetes.
+1. Elige **Solo diagnóstico**, **Hogar**, **Oficina** o **Personalizado**.
+2. En **Qué incluye**, revisa qué se comprueba, qué se prepara si autorizas los cambios y qué accesos se crean.
 3. Consulta **Resultados** y usa **Exportar informe** para guardar los resultados o el registro técnico como TXT.
 
 El menú **Herramientas** agrupa la apariencia del escritorio, Ventilador HDD, Soporte remoto y la guía rápida.
 
-Después de instalar LibreOffice, usa **Herramientas → Accesos directos de oficina** para poner Documentos, Hojas de cálculo y Presentaciones en el escritorio.
+En **Personalizar módulos → Formatos y multimedia**, elige Celluloid o VLC para vídeo y Rhythmbox o Audacious para música. El perfil **Hogar** propone Celluloid y Rhythmbox e incluye LibreOffice.
+
+**Crear accesos en el escritorio** prepara **Internet**, **Multimedia** (Música y Vídeos) y **Oficina** (Documentos, Hojas de cálculo y Presentaciones) según las aplicaciones instaladas. **Internet** abre el navegador predeterminado. Puedes volver a crear los accesos desde **Herramientas → Accesos del escritorio**.
 
 Con **Sistema**, Setup diagnostica el equipo y, si autorizas los cambios, actualiza los índices de APT y aplica las actualizaciones que pueden instalarse sin eliminar paquetes. Después prepara el Wi-Fi Broadcom y comprueba la conectividad. Si el sistema pide reiniciar, abre Setup de nuevo y pulsa **Retomar Wi-Fi**.
 

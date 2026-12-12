@@ -532,6 +532,7 @@ preview_modules "$@"
         ("installed", ["office"], 0, ("La simulación no requiere instalar paquetes nuevos.",)),
         ("installed", ["system"], 0, ("Sistema: al autorizar se aplicarán actualizaciones",)),
         ("sta", ["network"], 0, ("Controlador de red: se retomará", "Paquetes STA en conflicto: broadcom-sta-dkms,broadcom-sta-common")),
+        ("installed", ["formats", "vlc", "audacious"], 0, ("Ya instalados:", "audacious")),
         ("ok", ["unknown"], 64, ()),
     )
     for scenario, modules, code, expected in scenarios:
@@ -587,6 +588,48 @@ esac
     print("Wi-Fi Broadcom: aplazamiento, interfaz existente, autorización y alcance de la purga comprobados.")
 
 
+def verify_desktop_shortcuts():
+    module = runpy.run_path(str(BASE / "office_shortcuts.py"))
+    create = module["create_shortcuts"]
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        desktop = root / "Escritorio"
+        applications = root / "applications"
+        desktop.mkdir()
+        applications.mkdir()
+        (applications / "libreoffice-writer.desktop").touch()
+        old = desktop / "integraops-libreoffice-writer.desktop"
+        old.write_text("[Desktop Entry]\nType=Application\nName=Documentos (Writer)\n"
+                       "Exec=/usr/bin/libreoffice --writer %U\nIcon=libreoffice-writer\nTerminal=false\n")
+        installed = {"celluloid", "vlc", "rhythmbox", "libreoffice"}
+        with patch.dict(create.__globals__, {"desktop_directory": lambda: desktop,
+                                             "APPLICATION_DIR": applications,
+                                             "browser_command": lambda: ["gtk-launch", "firefox.desktop"]}), \
+                patch.object(os, "geteuid", return_value=1000), \
+                patch("shutil.which", side_effect=lambda name: name if name in installed else None), \
+                patch("subprocess.run") as trust:
+            messages, pending = create(cinnamon=True, video="celluloid", audio="rhythmbox")
+            assert not pending and len(messages) == 4
+            assert "metadata::trusted" in trust.call_args.args[0]
+            assert not old.exists()
+            assert (desktop / "Internet.desktop").is_file()
+            assert (desktop / "Oficina/Documentos.desktop").is_file()
+            videos = desktop / "Multimedia/Vídeos.desktop"
+            music = desktop / "Multimedia/Música.desktop"
+            assert "Exec=celluloid" in videos.read_text()
+            assert os.access(videos, os.X_OK)
+            assert "Exec=rhythmbox" in music.read_text()
+            music.write_text("archivo personal")
+            count = len(list(desktop.rglob("*.desktop")))
+            messages, pending = create(cinnamon=False, video="vlc", audio="rhythmbox")
+            assert pending and any("archivo del usuario" in line for line in messages)
+            assert "metadata::xfce-exe-checksum" in trust.call_args.args[0]
+            assert "Exec=vlc" in videos.read_text()
+            assert music.read_text() == "archivo personal"
+            assert len(list(desktop.rglob("*.desktop"))) == count
+    print("Accesos de escritorio: grupos, selección, actualización y archivos personales comprobados.")
+
+
 if __name__ == "__main__":
     version = package_version(file_bytes(PAYLOAD / "DEBIAN/control").decode("utf-8"))
     deb = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "dist" / f"integraops-setup_{version}_all.deb"
@@ -599,3 +642,4 @@ if __name__ == "__main__":
     verify_connectivity()
     verify_package_preview(bash)
     verify_network_repair(bash)
+    verify_desktop_shortcuts()

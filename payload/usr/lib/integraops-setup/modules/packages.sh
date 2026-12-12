@@ -1,5 +1,7 @@
 module_packages() {
     case $1 in
+        formats) printf '%s\n' ffmpeg libheif-examples p7zip-full unzip poppler-utils exfatprogs ;;
+        celluloid|vlc|rhythmbox|audacious) printf '%s\n' "$1" ;;
         system|network) ;;
         phones) printf '%s\n' libimobiledevice-utils usbmuxd ifuse gvfs-backends gvfs-fuse rsync ;;
         printing) printf '%s\n' cups cups-client cups-ipp-utils simple-scan sane-utils sane-airscan ;;
@@ -256,7 +258,7 @@ install_new_packages() {
 requested_packages() {
     local module packages package
     local -A seen=()
-    (( $# >= 1 && $# <= 7 )) || return 64
+    (( $# >= 1 && $# <= 9 )) || return 64
     for module in "$@"; do
         packages=$(module_packages "$module") || return 64
         for package in $packages; do
