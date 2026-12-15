@@ -7,7 +7,7 @@ module_packages() {
         printing) printf '%s\n' cups cups-client cups-ipp-utils simple-scan sane-utils sane-airscan ;;
         media) printf '%s\n' vlc ffmpeg libheif-examples p7zip-full unzip poppler-utils exfatprogs ;;
         office) printf '%s\n' libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-l10n-es ;;
-        games) printf '%s\n' aisleriot openttd ;;
+        arcade) printf '%s\n' mame ;;
         remote) printf '%s\n' x11vnc ;;
         *) return 64 ;;
     esac

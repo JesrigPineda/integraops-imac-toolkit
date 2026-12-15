@@ -18,6 +18,6 @@ case $1 in
     optimize) optimize ;;
     validate) validate ;;
     system) pending_updates ;;
-    phones|printing|media|formats|celluloid|vlc|rhythmbox|audacious|office|games|remote) package_status "$1" ;;
+    phones|printing|media|formats|celluloid|vlc|rhythmbox|audacious|office|arcade|remote) package_status "$1" ;;
     *) exit 64 ;;
 esac

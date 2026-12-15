@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import tkinter as tk
+import webbrowser
 from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
 
@@ -23,6 +24,7 @@ from xfce_dialog import DesktopProfileDialog
 from xfce_profile import state_directory
 import cinnamon_profile
 from office_shortcuts import AUDIO, VIDEO, create_shortcuts
+import duckstation
 
 BASE = Path("/usr/lib/integraops-setup")
 PKEXEC = "/usr/bin/pkexec"
@@ -44,23 +46,32 @@ MODULES = {
     "printing": ("Impresoras y escáneres", "Instala herramientas para imprimir y escanear."),
     "media": ("Formatos y multimedia", "Prepara reproductores, fotos HEIC, archivos ZIP y memorias exFAT."),
     "office": ("LibreOffice", "Prepara Writer para documentos, Calc para hojas de cálculo e Impress para presentaciones."),
-    "games": ("Juegos ligeros", "Instala Solitario y OpenTTD."),
+    "arcade": ("Arcade · MAME", "Abre juegos de máquinas recreativas. La ROM debe ser compatible con la versión de MAME instalada."),
     "optimize": ("Memoria y espacio", "Revisa la memoria y el espacio disponible y muestra sugerencias."),
     "validate": ("Dispositivos y aplicaciones", "Comprueba servicios de impresión, dispositivos USB y si quedaron instalaciones pendientes."),
     "remote": ("Soporte remoto", "Instala la herramienta para iniciar sesiones de ayuda temporales."),
 }
-WRITES = {"system", "phones", "printing", "media", "office", "games", "remote"}
+WRITES = {"system", "phones", "printing", "media", "office", "arcade", "remote"}
 DIAGNOSTIC = frozenset({"drivers", "connectivity", "optimize", "validate"})
 PROFILES = {
     "Solo diagnóstico": DIAGNOSTIC,
     "Hogar": DIAGNOSTIC | {"system", "phones", "printing", "media", "office"},
     "Oficina": DIAGNOSTIC | {"system", "printing", "office"},
 }
-PROFILE_DETAILS = {
-    "Solo diagnóstico": "Para saber cómo está el equipo. Puede pedir permiso para leer el estado del disco.",
-    "Hogar": "Para usar el equipo con vídeos, música, fotos del móvil y documentos.",
-    "Oficina": "Para trabajar con documentos, hojas de cálculo, presentaciones, impresoras y escáneres.",
-    "Personalizado": "Marca solo las revisiones y herramientas que necesitas.",
+SECTIONS = {
+    "Diagnosticar el equipo": ("Revisa disco, memoria y conexiones.", "Solo diagnóstico"),
+    "Configurar dispositivos": ("Prepara Wi-Fi, móviles e impresoras.", "Dispositivos"),
+    "Música y vídeos": ("Elige reproductores y prepara formatos.", "Multimedia"),
+    "Juegos": ("DuckStation para PlayStation 1 y MAME para arcade.", "Juegos"),
+    "Preparar para casa": ("Fotos, multimedia, impresión y documentos.", "Hogar"),
+    "Preparar para oficina": ("LibreOffice, impresoras y escáneres.", "Oficina"),
+}
+SECTION_MODULES = {
+    **PROFILES,
+    "Dispositivos": {"drivers", "connectivity", "system", "phones", "printing"},
+    "Multimedia": {"media"},
+    "Juegos": {"arcade"},
+    "Personalizado": set(),
 }
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 INK = "#18252e"
@@ -120,7 +131,7 @@ STEP_GUIDANCE = {
     "shortcuts": "Comprueba que la carpeta de escritorio esté habilitada y que las aplicaciones estén instaladas.",
     "players": "Revisa en el plan si el reproductor está disponible en los repositorios.",
     "office": "Revisa si falta Writer, Calc o Impress y vuelve a ejecutar el perfil Oficina.",
-    "games": "Revisa en el informe qué juegos aparecen pendientes de instalar.",
+    "arcade": "Consulta si MAME está disponible en los repositorios del equipo.",
     "remote": "Si faltan los componentes de acceso remoto, revisa la instalación del módulo.",
     "optimize": "Revisa el espacio disponible, la memoria y los avisos de esta sección.",
     "validate": "Comprueba con los dispositivos conectados las pruebas señaladas como pendientes.",
@@ -212,6 +223,8 @@ class SetupApp:
         self.desktop_dialog = None
         self.cinnamon = cinnamon_profile.active()
         self.remote_state = tk.StringVar(root, "Sesión remota detenida")
+        self.section = "Solo diagnóstico"
+        self.duckstation_downloading = False
         self.options = {}
         self.checks = []
 
@@ -245,7 +258,6 @@ class SetupApp:
         style.map("Header.TMenubutton", background=[("active", TINT), ("pressed", LINE)])
         style.configure("TCombobox", padding=5)
         style.map("TCombobox", fieldbackground=[("readonly", SURFACE)])
-        style.configure("Surface.TRadiobutton", background=SURFACE, foreground=INK, padding=(0, 3))
         style.configure("Review.TFrame", background=TINT)
         style.configure("Review.TLabel", background=TINT, foreground=INK,
                         font=(family, 10, "bold"))
@@ -283,7 +295,24 @@ class SetupApp:
                  bg=HEADER, fg=MUTED).pack(anchor="w", pady=(2, 0))
         tk.Frame(root, bg=LINE, height=1).pack(fill="x")
 
-        body = ttk.Frame(root, padding=(20, 16, 20, 12))
+        self.home = ttk.Frame(root, padding=(24, 16))
+        self.home.columnconfigure((0, 1), weight=1, uniform="sections")
+        ttk.Label(self.home, text="¿Qué quieres hacer?", font=(family, 18, "bold")).grid(
+            row=0, columnspan=2, sticky="w", pady=(0, 10))
+        style.configure("Section.TButton", anchor="w", justify="left", padding=(15, 12))
+        for index, (title, (description, section)) in enumerate(SECTIONS.items()):
+            row, column = divmod(index, 2)
+            ttk.Button(self.home, text=f"{title}\n{description}", style="Section.TButton",
+                       command=lambda name=section: self.open_section(name)).grid(
+                           row=row + 1, column=column, sticky="nsew", padx=(0, 8), pady=(0, 8))
+        ttk.Button(self.home, text="Elegir opciones manualmente",
+                   command=lambda: self.open_section("Personalizado")).grid(row=4, column=0, sticky="w")
+        self.home_resume = ttk.Button(self.home, text="Retomar Wi-Fi", command=self.resume_from_home)
+        self.home_notice = ttk.Label(self.home, text="Reinicia el equipo para retomar la preparación del Wi-Fi.",
+                                     style="Muted.TLabel")
+
+        self.workspace = ttk.Frame(root)
+        body = ttk.Frame(self.workspace, padding=(20, 16, 20, 12))
         body.pack(fill="both", expand=True)
         body.rowconfigure(0, weight=1)
         body.columnconfigure(1, weight=1)
@@ -291,29 +320,35 @@ class SetupApp:
                            highlightthickness=1, highlightbackground=LINE)
         sidebar.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
         sidebar.columnconfigure(0, weight=1)
-        sidebar.rowconfigure(4, weight=1)
-        ttk.Label(sidebar, text="¿Qué quieres hacer?", style="SurfaceHeading.TLabel").grid(row=0, sticky="w")
-        self.profile = tk.StringVar(root, "Solo diagnóstico")
-        profiles = ttk.Frame(sidebar, style="Surface.TFrame", padding=(0, 5, 0, 0))
-        profiles.grid(row=1, columnspan=2, sticky="ew")
-        self.profile_buttons = []
-        for name in (*PROFILES, "Personalizado"):
-            button = ttk.Radiobutton(profiles, text=name, value=name, variable=self.profile,
-                                     command=self.apply_profile, style="Surface.TRadiobutton")
-            button.pack(anchor="w", pady=1)
-            self.profile_buttons.append(button)
-        module_width = max(font.measure(name) for name, _ in MODULES.values())
-        sidebar_width = max(252, module_width + 38)
-        self.profile_detail = tk.StringVar(root)
-        ttk.Label(sidebar, textvariable=self.profile_detail, style="SurfaceMuted.TLabel",
-                  justify="left", wraplength=sidebar_width - 14).grid(
-                      row=2, columnspan=2, sticky="w", pady=(6, 9))
+        sidebar.rowconfigure(5, weight=1)
+        self.home_button = ttk.Button(sidebar, text="← Inicio", command=self.show_home)
+        self.home_button.grid(row=0, sticky="w", pady=(0, 9))
+        self.section_title = ttk.Label(sidebar, text="Solo diagnóstico", style="SurfaceHeading.TLabel")
+        self.section_title.grid(row=1, sticky="w")
+        sidebar_width = 245
+        self.player_options = ttk.Frame(sidebar, style="Surface.TFrame")
+        self.player_options.grid(row=2, sticky="ew", pady=(6, 0))
+        self.player_options.columnconfigure(0, weight=1)
+        self.video_player = tk.StringVar(root, next(iter(VIDEO)))
+        self.audio_player = tk.StringVar(root, next(iter(AUDIO)))
+        self.player_pickers = []
+        for row, (label, value, choices) in enumerate((("Vídeo", self.video_player, VIDEO),
+                                                       ("Música", self.audio_player, AUDIO))):
+            ttk.Label(self.player_options, text=label, style="SurfaceMuted.TLabel").grid(
+                row=row * 2, column=0, sticky="w")
+            player_picker = ttk.Combobox(self.player_options, textvariable=value, values=tuple(choices),
+                                         state="readonly", width=23)
+            player_picker.grid(row=row * 2 + 1, column=0, sticky="ew", pady=(1, 5))
+            player_picker.bind("<<ComboboxSelected>>", self.selection_changed)
+            self.player_pickers.append(player_picker)
+        self.game_options = ttk.Frame(sidebar, style="Surface.TFrame")
+        self.game_options.grid(row=3, sticky="ew", pady=(6, 0))
         self.module_toggle = ttk.Button(sidebar, text="Personalizar módulos", command=self.toggle_modules)
-        self.module_toggle.grid(row=3, columnspan=2, sticky="ew", pady=(3, 8))
+        self.module_toggle.grid(row=4, sticky="ew", pady=(6, 8))
         self.module_panel = ttk.Frame(sidebar, style="Surface.TFrame", width=sidebar_width)
         self.module_panel.columnconfigure(0, weight=1)
         self.module_panel.rowconfigure(0, weight=1)
-        self.module_panel.grid(row=4, columnspan=2, sticky="nsew")
+        self.module_panel.grid(row=5, columnspan=2, sticky="nsew")
         self.module_panel.grid_remove()
         selection = tk.Canvas(self.module_panel, width=sidebar_width, height=1, highlightthickness=0, bg=SURFACE)
         selection.grid(row=0, column=0, sticky="nsew")
@@ -339,24 +374,21 @@ class SetupApp:
                 check.bind("<FocusIn>", lambda event: self.show_selection(selection, picker, event.widget))
                 ttk.Label(picker, text=detail, style="SurfaceMuted.TLabel",
                           wraplength=sidebar_width - 36).pack(anchor="w", padx=(22, 0), pady=(0, 6))
-                if key == "media":
-                    self.video_player = tk.StringVar(root, next(iter(VIDEO)))
-                    self.audio_player = tk.StringVar(root, next(iter(AUDIO)))
-                    self.player_pickers = []
-                    for label, value, choices in (("Vídeo", self.video_player, VIDEO),
-                                                  ("Música", self.audio_player, AUDIO)):
-                        ttk.Label(picker, text=label, style="SurfaceMuted.TLabel").pack(anchor="w", padx=(22, 0))
-                        player_picker = ttk.Combobox(picker, textvariable=value, values=tuple(choices),
-                                                     state="readonly", width=22)
-                        player_picker.pack(fill="x", padx=(22, 0), pady=(1, 5))
-                        player_picker.bind("<<ComboboxSelected>>", self.selection_changed)
-                        self.player_pickers.append(player_picker)
+        self.duckstation_button = ttk.Button(self.game_options, command=self.use_duckstation)
+        self.duckstation_button.pack(fill="x", pady=(0, 5))
+        self.arcade_check = ttk.Checkbutton(self.game_options, text="Incluir MAME", variable=self.options["arcade"],
+                                           command=self.selection_changed, style="Surface.TCheckbutton")
+        self.arcade_check.pack(anchor="w")
+        self.checks.append(self.arcade_check)
+        ttk.Button(self.game_options, text="Abrir catálogo de MAME",
+                   command=lambda: webbrowser.open("https://www.mamedev.org/roms/")).pack(fill="x", pady=(5, 0))
+        self.refresh_duckstation_button()
         self.prepare_shortcuts = tk.BooleanVar(root, False)
         self.shortcuts_check = ttk.Checkbutton(
             sidebar, text="Crear accesos en el escritorio", variable=self.prepare_shortcuts,
             command=self.selection_changed, style="Surface.TCheckbutton",
         )
-        self.shortcuts_check.grid(row=5, sticky="w", pady=(5, 0))
+        self.shortcuts_check.grid(row=6, sticky="w", pady=(5, 0))
         for widget in (selection, picker, *picker.winfo_children()):
             widget.bind("<Button-4>", lambda event: selection.yview_scroll(-2, "units"))
             widget.bind("<Button-5>", lambda event: selection.yview_scroll(2, "units"))
@@ -392,8 +424,8 @@ class SetupApp:
             ("Todavía no hay un informe\n", "heading"),
             ("Inicia la revisión para ver el estado del equipo y los avisos de cada módulo.", "muted"),
         ])
-        tk.Frame(root, bg=LINE, height=1).pack(fill="x")
-        footer = ttk.Frame(root, padding=(20, 10, 20, 13), style="Surface.TFrame")
+        tk.Frame(self.workspace, bg=LINE, height=1).pack(fill="x")
+        footer = ttk.Frame(self.workspace, padding=(20, 10, 20, 13), style="Surface.TFrame")
         footer.pack(fill="x")
         footer.columnconfigure(0, weight=1)
         self.status = tk.StringVar(root, "Listo para iniciar")
@@ -423,6 +455,7 @@ class SetupApp:
         self.save_button.configure(menu=self.save_menu)
         self.save_button.pack(side="left")
         self.render_plan()
+        self.show_home()
         self.update_resume_button()
         if self.pending_boot_id and self.pending_boot_id == self.boot_id:
             self.status.set("Reinicia el equipo para retomar la preparación del Wi-Fi")
@@ -450,15 +483,62 @@ class SetupApp:
     def chosen_modules(self):
         return [key for key in MODULES if self.options[key].get()]
 
-    def apply_profile(self, _event=None):
-        if selection := PROFILES.get(self.profile.get()):
-            self.prepare_shortcuts.set(self.profile.get() in {"Hogar", "Oficina"})
-            for key, option in self.options.items():
-                option.set(key in selection)
-        elif not self.module_panel.winfo_manager():
+    def refresh_duckstation_button(self):
+        if self.duckstation_downloading:
+            self.duckstation_button.configure(text="Descargando DuckStation…")
+        elif duckstation.installed_path().is_file():
+            self.duckstation_button.configure(text="Abrir DuckStation")
+        else:
+            self.duckstation_button.configure(text="Descargar DuckStation")
+        self.duckstation_button.state(["disabled" if self.busy or self.duckstation_downloading else "!disabled"])
+
+    def use_duckstation(self):
+        if self.busy or self.duckstation_downloading:
+            return
+        path = duckstation.installed_path()
+        if path.is_file():
+            try:
+                subprocess.Popen([str(path), "--appimage-extract-and-run"])
+            except OSError as error:
+                messagebox.showerror("DuckStation", str(error), parent=self.root)
+            return
+        self.duckstation_downloading = True
+        self.refresh_duckstation_button()
+        threading.Thread(target=self.download_duckstation, daemon=True).start()
+
+    def download_duckstation(self):
+        try:
+            duckstation.install()
+        except (OSError, ValueError, KeyError) as error:
+            self.events.put(("duckstation", f"No se pudo descargar DuckStation. {error}"))
+        else:
+            self.events.put(("duckstation", ""))
+
+    def show_home(self):
+        if not self.busy:
+            self.workspace.pack_forget()
+            self.home.pack(fill="both", expand=True)
+
+    def open_section(self, section):
+        if self.busy:
+            return
+        title = next((title for title, (_, name) in SECTIONS.items() if name == section), section)
+        self.section = section
+        self.section_title.configure(text=title)
+        for key, option in self.options.items():
+            option.set(key in SECTION_MODULES[section])
+        self.prepare_shortcuts.set(section in {"Hogar", "Oficina", "Multimedia"})
+        if bool(self.module_panel.winfo_manager()) != (section == "Personalizado"):
             self.toggle_modules()
+        self.home.pack_forget()
+        self.workspace.pack(fill="both", expand=True)
         self.render_plan()
         self.output_tabs.select(0)
+        self.start_button.focus_set()
+
+    def resume_from_home(self):
+        self.open_section("Dispositivos")
+        self.start(resume_network=True)
 
     def toggle_modules(self):
         if self.module_panel.winfo_manager():
@@ -469,29 +549,33 @@ class SetupApp:
             self.module_toggle.configure(text="Ocultar módulos")
 
     def selection_changed(self):
-        selected = set(self.chosen_modules())
-        name = next((name for name, modules in PROFILES.items() if modules == selected), "Personalizado")
-        self.profile.set(name)
         self.render_plan()
         self.output_tabs.select(0)
 
     def render_plan(self):
         selected = self.chosen_modules()
         requested = [key for key in selected if key in WRITES]
-        self.profile_detail.set(PROFILE_DETAILS[self.profile.get()])
+        if "media" in selected:
+            self.player_options.grid()
+        else:
+            self.player_options.grid_remove()
+        if self.section == "Juegos":
+            self.game_options.grid()
+        else:
+            self.game_options.grid_remove()
         for picker in self.player_pickers:
             picker.state(["!disabled" if "media" in selected and not self.busy else "disabled"])
         entries = [
-            (f"{self.profile.get()}\n", "heading"),
-            ("\nQué revisa\n", "heading"),
-            ("• Estado del disco y datos del equipo. La lectura del disco puede pedir permiso.\n", ""),
+            (f"{self.section_title.cget('text')}\n", "heading"),
         ]
-        if "system" in selected and "connectivity" not in selected:
-            selected = [*selected, "connectivity"]
-        for key in selected:
-            if key in DIAGNOSTIC:
-                title, detail = MODULES[key]
-                entries.append((f"• {title}. {detail}\n", ""))
+        if self.section == "Juegos":
+            entries.extend((
+                ("\nPlayStation 1\n", "heading"),
+                ("Descarga DuckStation con su botón. Al abrirlo, añade la carpeta de tus juegos e importa tu BIOS de PlayStation.\n", ""),
+                ("\nArcade\n", "heading"),
+                ("Selecciona MAME y pulsa Instalar MAME. En el catálogo oficial puedes elegir juegos autorizados "
+                 "para descargar. Conserva cada ROM en su ZIP y usa una versión compatible con MAME.\n", ""),
+            ))
         if requested:
             entries.append(("\nQué prepara si autorizas\n", "heading"))
             for key in requested:
@@ -501,6 +585,16 @@ class SetupApp:
                     video, audio = self.video_player.get(), self.audio_player.get()
                     entries.append((f"   Vídeo  {video}\n   Música  {audio}\n", "muted"))
             entries.append(("Antes de instalar, podrás revisar los cambios y decidir si los autorizas.\n", "muted"))
+        entries.extend((
+            ("\nQué revisa\n", "heading"),
+            ("• Estado del disco y datos del equipo. La lectura del disco puede pedir permiso.\n", ""),
+        ))
+        if "system" in selected and "connectivity" not in selected:
+            selected = [*selected, "connectivity"]
+        for key in selected:
+            if key in DIAGNOSTIC:
+                title, detail = MODULES[key]
+                entries.append((f"• {title}. {detail}\n", ""))
         if self.prepare_shortcuts.get():
             entries.append(("\nQué deja en el escritorio\n", "heading"))
             entries.append(("• Internet abre el navegador. Dentro de Multimedia y Oficina verás accesos a las aplicaciones instaladas.\n", ""))
@@ -512,7 +606,10 @@ class SetupApp:
         self.write_output(self.plan, entries)
         self.plan.see("1.0")
         has_changes = requested or self.prepare_shortcuts.get()
-        self.start_button.configure(text="Iniciar preparación" if has_changes else "Iniciar diagnóstico")
+        action = "Iniciar preparación" if has_changes else "Iniciar diagnóstico"
+        if self.section == "Juegos" and requested == ["arcade"] and not self.prepare_shortcuts.get():
+            action = "Instalar MAME"
+        self.start_button.configure(text=action)
         if has_changes:
             self.diagnose_button.pack(side="right", padx=(0, 8))
         else:
@@ -582,8 +679,7 @@ class SetupApp:
         self.append(f"IntegraOps Setup {VERSION}\nInicio: {time}\nModo: {mode}\nMódulos: {choices}\n",
                     f"IntegraOps Setup {VERSION}\nInicio: {time}\n", "muted")
         self.start_button.configure(text="Revisión en curso")
-        for button in self.profile_buttons:
-            button.state(["disabled"])
+        self.home_button.state(["disabled"])
         self.update_action_state()
         self.save_button.state(["!disabled"])
         for checkbox in self.checks:
@@ -604,7 +700,7 @@ class SetupApp:
         if "connectivity" in self.selected or "system" in self.selected:
             label = "Verificación final de conectividad" if "system" in self.selected or resume_network else MODULES["connectivity"][0]
             self.remaining.append(("connectivity", label, [ENGINE, "connectivity"]))
-        order = ("system", "phones", "printing", "media", "office", "games", "remote",
+        order = ("system", "phones", "printing", "media", "office", "arcade", "remote",
                  "optimize", "validate")
         for key in order:
             if key in self.selected:
@@ -760,6 +856,11 @@ class SetupApp:
                     results.clear()
                 if event[0] == "done":
                     self.complete_step(*event[1:])
+                elif event[0] == "duckstation":
+                    self.duckstation_downloading = False
+                    self.refresh_duckstation_button()
+                    if event[1]:
+                        messagebox.showerror("DuckStation", event[1], parent=self.root)
                 elif event[0] == "remote-ready" and event[1] is self.remote_process:
                     self.remote_state.set("Sesión lista · puerto local 5900")
                 elif event[0] == "remote-done" and event[1] is self.remote_process:
@@ -844,8 +945,7 @@ class SetupApp:
             self.summary.see("1.0")
         self.render_plan()
         self.update_action_state()
-        for button in self.profile_buttons:
-            button.state(["!disabled"])
+        self.home_button.state(["!disabled"])
         for checkbox in self.checks:
             checkbox.state(["!disabled"])
 
@@ -861,14 +961,22 @@ class SetupApp:
             self.events.put(("line", "apply", message))
 
     def update_resume_button(self):
+        self.home_notice.grid_remove()
+        self.home_resume.grid_remove()
+        if self.pending_boot_id and self.pending_boot_id == self.boot_id:
+            self.home_notice.grid(row=5, columnspan=2, sticky="w", pady=(8, 0))
         if self.pending_boot_id and self.boot_id and self.pending_boot_id != self.boot_id:
-            self.resume_button.state(["disabled" if self.busy or self.fan_jobs else "!disabled"])
+            state = ["disabled" if self.busy or self.fan_jobs else "!disabled"]
+            self.resume_button.state(state)
+            self.home_resume.state(state)
+            self.home_resume.grid(row=4, column=1, sticky="w")
             if not self.resume_button.winfo_manager():
                 self.resume_button.pack(side="left", padx=(8, 0))
         else:
             self.resume_button.pack_forget()
 
     def update_action_state(self):
+        self.refresh_duckstation_button()
         blocked = self.busy or bool(self.fan_jobs)
         self.start_button.state(["disabled" if blocked else "!disabled"])
         self.diagnose_button.state(["disabled" if blocked else "!disabled"])
@@ -1249,7 +1357,7 @@ class SetupApp:
         if self.fan_jobs:
             self.fan_dialog.lift()
             return
-        if self.busy and self.pending_review is None:
+        if self.duckstation_downloading or (self.busy and self.pending_review is None):
             messagebox.showinfo("Ejecución en curso", "Espera a que termine la operación antes de cerrar.",
                                 parent=self.root)
             return

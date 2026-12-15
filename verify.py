@@ -533,6 +533,7 @@ preview_modules "$@"
         ("installed", ["system"], 0, ("Sistema: al autorizar se aplicarán actualizaciones",)),
         ("sta", ["network"], 0, ("Controlador de red: se retomará", "Paquetes STA en conflicto: broadcom-sta-dkms,broadcom-sta-common")),
         ("installed", ["formats", "vlc", "audacious"], 0, ("Ya instalados:", "audacious")),
+        ("installed", ["arcade"], 0, ("Ya instalados: mame",)),
         ("ok", ["unknown"], 64, ()),
     )
     for scenario, modules, code, expected in scenarios:

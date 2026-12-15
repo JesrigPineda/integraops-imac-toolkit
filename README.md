@@ -14,17 +14,19 @@ También está disponible el [instalador en ZIP](https://github.com/JesrigPineda
 
 ## Uso
 
-1. Elige **Solo diagnóstico**, **Hogar**, **Oficina** o **Personalizado**.
+1. En **¿Qué quieres hacer?**, elige diagnosticar, configurar dispositivos, instalar reproductores o juegos, o preparar el equipo para casa u oficina. Usa **Elegir opciones manualmente** para combinar tareas.
 2. En **Qué incluye**, revisa qué se comprueba, qué se prepara si autorizas los cambios y qué accesos se crean.
 3. Consulta **Resultados** y usa **Exportar informe** para guardar los resultados o el registro técnico como TXT.
 
 El menú **Herramientas** agrupa la apariencia del escritorio, Ventilador HDD, Soporte remoto y la guía rápida.
 
-En **Personalizar módulos → Formatos y multimedia**, elige Celluloid o VLC para vídeo y Rhythmbox o Audacious para música. El perfil **Hogar** propone Celluloid y Rhythmbox e incluye LibreOffice.
+En **Música y vídeos**, elige Celluloid o VLC para vídeo y Rhythmbox o Audacious para música. El perfil **Hogar** propone Celluloid y Rhythmbox e incluye LibreOffice.
+
+En **Juegos**, descarga **DuckStation** para PlayStation 1 desde su publicación oficial o instala **MAME** para arcade desde los repositorios. Desde **Abrir catálogo de MAME** puedes consultar juegos autorizados para descargar. Para PlayStation 1, importa tus propias imágenes de disco y tu BIOS en DuckStation.
 
 **Crear accesos en el escritorio** prepara **Internet**, **Multimedia** (Música y Vídeos) y **Oficina** (Documentos, Hojas de cálculo y Presentaciones) según las aplicaciones instaladas. **Internet** abre el navegador predeterminado. Puedes volver a crear los accesos desde **Herramientas → Accesos del escritorio**.
 
-Con **Sistema**, Setup diagnostica el equipo y, si autorizas los cambios, actualiza los índices de APT y aplica las actualizaciones que pueden instalarse sin eliminar paquetes. Después prepara el Wi-Fi Broadcom y comprueba la conectividad. Si el sistema pide reiniciar, abre Setup de nuevo y pulsa **Retomar Wi-Fi**.
+Con **Actualizaciones y Wi-Fi**, Setup diagnostica el equipo y, si autorizas los cambios, actualiza los índices de APT y aplica las actualizaciones que pueden instalarse sin eliminar paquetes. Después prepara el Wi-Fi Broadcom y comprueba la conectividad. Si el sistema pide reiniciar, abre Setup de nuevo y pulsa **Retomar Wi-Fi**.
 
 Para los Broadcom BCM4321 (14e4:4328) y BCM4322 (14e4:432b), Setup puede preparar el firmware b43. Usa Ethernet o conexión USB compartida para descargarlo. Si detecta paquetes Broadcom STA en conflicto, el plan muestra cuáles requiere retirar y pide autorización explícita. En Cinnamon, el informe muestra por separado el estado del Wi-Fi y si el applet de red está configurado.
 
